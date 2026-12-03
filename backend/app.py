@@ -466,6 +466,30 @@ def remove_product(pid):
     return jsonify(ok=True, name=row["name"])
 
 
+@app.get("/api/products/removed")
+def list_removed_products():
+    rows = get_db().execute(
+        "SELECT id, name, category, selling_price, quantity, removed_at, removed_by FROM products"
+        " WHERE NOT active ORDER BY removed_at DESC, id DESC").fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.post("/api/products/<int:pid>/restore")
+def restore_product(pid):
+    """Owner and staff: put a removed product back on the list (with the stock it had when removed)."""
+    db = get_db()
+    p = db.execute("SELECT name FROM products WHERE id = ? AND NOT active", (pid,)).fetchone()
+    if p is None:
+        return jsonify(error="Product not found. It may already have been restored."), 404
+    try:
+        db.execute("UPDATE products SET active = TRUE, removed_at = NULL, removed_by = NULL WHERE id = ?", (pid,))
+        db.commit()
+    except IntegrityError:
+        return jsonify(error=f"Can't restore: another product is already named '{p['name']}'."
+                             " Rename or remove that one first."), 409
+    return jsonify(fetch_product(db, pid))
+
+
 @app.post("/api/products/import")
 def import_products():
     """Upload an Excel/CSV product list. ?commit=1 saves it; otherwise it's a preview."""

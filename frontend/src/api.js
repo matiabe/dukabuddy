@@ -41,6 +41,8 @@ export const api = {
   updatePrice: (id, selling_price) =>
     request(`/products/${id}/price`, { method: 'PUT', body: { selling_price } }),
   removeProduct: (id) => request(`/products/${id}`, { method: 'DELETE' }),
+  removedProducts: () => request('/products/removed'),
+  restoreProduct: (id) => request(`/products/${id}/restore`, { method: 'POST' }),
   importProducts: (file, commit) => upload(`/products/import${commit ? '?commit=1' : ''}`, file),
   restock: (id, quantity, unit_cost) =>
     request(`/products/${id}/restock`, { method: 'POST', body: { quantity, unit_cost } }),

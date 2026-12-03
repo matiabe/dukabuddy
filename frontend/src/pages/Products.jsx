@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FileSpreadsheet, Plus, Search, Trash2, X } from 'lucide-react'
+import { Archive, FileSpreadsheet, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react'
 import { api, ksh, when } from '../api.js'
 import { Alert, Button, Card, Field, PageHeader, StarRating, StockBadge, inputClass } from '../components/ui.jsx'
 import ImportProducts from '../components/ImportProducts.jsx'
@@ -18,6 +18,7 @@ export default function Products() {
   const [success, setSuccess] = useState('')
   const [saving, setSaving] = useState(false)
   const [reviewing, setReviewing] = useState(null)
+  const [removed, setRemoved] = useState(null) // removed products list; null = panel closed
 
   const load = () => api.products().then(setProducts).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
@@ -82,8 +83,25 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
     setSuccess('')
     try {
       await api.removeProduct(p.id)
-      setSuccess(`${p.name} was removed from the products list.`)
+      setSuccess(`${p.name} was removed from the products list. You can bring it back from Removed products.`)
       load()
+      if (removed) loadRemoved()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const loadRemoved = () => api.removedProducts().then(setRemoved).catch((e) => setError(e.message))
+  const toggleRemoved = () => (removed ? setRemoved(null) : loadRemoved())
+
+  const restoreProduct = async (p) => {
+    setError('')
+    setSuccess('')
+    try {
+      await api.restoreProduct(p.id)
+      setSuccess(`${p.name} is back on the products list.`)
+      load()
+      loadRemoved()
     } catch (err) {
       setError(err.message)
     }
@@ -98,14 +116,21 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
       <PageHeader
         title="Products"
         subtitle={`${products.length} products in stock list`}
-        action={isOwner && (
-          <div className="flex gap-2">
-            <Button variant="ghost" onClick={() => { setShowImport(!showImport); setShowForm(false) }}>
-              {showImport ? <><X size={16} /> Close import</> : <><FileSpreadsheet size={16} /> Import from Excel</>}
+        action={(
+          <div className="flex flex-wrap gap-2">
+            <Button variant="ghost" onClick={toggleRemoved}>
+              {removed ? <><X size={16} /> Close removed</> : <><Archive size={16} /> Removed products</>}
             </Button>
-            <Button onClick={() => { setShowForm(!showForm); setShowImport(false) }}>
-              {showForm ? <><X size={16} /> Cancel</> : <><Plus size={16} /> Add product</>}
-            </Button>
+            {isOwner && (
+              <>
+                <Button variant="ghost" onClick={() => { setShowImport(!showImport); setShowForm(false) }}>
+                  {showImport ? <><X size={16} /> Close import</> : <><FileSpreadsheet size={16} /> Import from Excel</>}
+                </Button>
+                <Button onClick={() => { setShowForm(!showForm); setShowImport(false) }}>
+                  {showForm ? <><X size={16} /> Cancel</> : <><Plus size={16} /> Add product</>}
+                </Button>
+              </>
+            )}
           </div>
         )}
       />
@@ -114,6 +139,49 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
         <Alert>{error}</Alert>
         <Alert type="success">{success}</Alert>
       </div>
+
+      {removed && (
+        <Card className="mb-6">
+          <div className="border-b border-slate-100 px-5 py-3">
+            <h2 className="font-semibold text-slate-900">Removed products ({removed.length})</h2>
+            <p className="text-xs text-slate-500">Restore puts a product back on the list with the stock it had when it was removed.</p>
+          </div>
+          {removed.length === 0 ? (
+            <p className="px-5 py-6 text-center text-sm text-slate-500">No removed products.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-5 py-2">Product</th>
+                    <th className="px-5 py-2">Category</th>
+                    <th className="px-5 py-2 text-right">Price</th>
+                    <th className="px-5 py-2 text-right">Stock</th>
+                    <th className="px-5 py-2">Removed</th>
+                    <th className="px-5 py-2" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {removed.map((p) => (
+                    <tr key={p.id}>
+                      <td className="px-5 py-2.5 font-medium text-slate-800">{p.name}</td>
+                      <td className="px-5 py-2.5 text-slate-500">{p.category}</td>
+                      <td className="whitespace-nowrap px-5 py-2.5 text-right">{ksh(p.selling_price)}</td>
+                      <td className="px-5 py-2.5 text-right">{p.quantity}</td>
+                      <td className="px-5 py-2.5 text-xs text-slate-500">{when(p.removed_at)}{p.removed_by ? ` by ${p.removed_by}` : ''}</td>
+                      <td className="px-5 py-2.5 text-right">
+                        <button onClick={() => restoreProduct(p)} className="inline-flex items-center gap-1 text-sm font-medium text-emerald-600 hover:underline">
+                          <RotateCcw size={14} /> Restore
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
 
       {showImport && (
         <ImportProducts onDone={(msg) => { setSuccess(msg); setError(''); setShowImport(false); load() }} />
