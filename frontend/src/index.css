@@ -9,4 +9,8 @@ body { @apply bg-slate-50 text-slate-800 antialiased; font-family: Inter, ui-san
   .no-print { display: none !important; }
   .print-sheet { display: block !important; position: absolute; inset: 0 0 auto 0; padding: 0 4mm; }
   .print-sheet, .print-sheet * { visibility: visible; }
+  /* report viewer: print the whole report at full page width, not inside the scrolling window */
+  .report-modal, .report-box { position: static !important; overflow: visible !important; display: block !important; }
+  .print-report { position: absolute; inset: 0 0 auto 0; overflow: visible !important; padding: 0 !important; }
+  .print-report, .print-report * { visibility: visible; }
 }

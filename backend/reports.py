@@ -41,13 +41,14 @@ def sales_sections(db, start, end):
     a, b = start.strftime(FMT), end.strftime(FMT)
     k = db.execute(
         "SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS revenue, COALESCE(SUM(items_count), 0) AS items,"
-        " COALESCE(SUM(discount), 0) AS points, COALESCE(SUM(price_cut + price_edits), 0) AS cuts FROM transactions"
+        " COALESCE(SUM(discount), 0) AS points, COALESCE(SUM(price_cut + price_edits), 0) AS cuts,"
+        " COALESCE(SUM(credit_amount), 0) AS credit FROM transactions"
         " WHERE created_at >= ? AND created_at < ?", (a, b)).fetchone()
     # Discounts = loyalty points redeemed + prices agreed with customers below the listed price
     kpis = [
         ("Receipts", f"{k['n']:,}"), ("Revenue", ksh(k["revenue"])), ("Items sold", f"{k['items']:,}"),
         ("Total discounts", ksh(k["points"] + k["cuts"])), ("Agreed price cuts", ksh(k["cuts"])),
-        ("Points discounts", ksh(k["points"])),
+        ("Points discounts", ksh(k["points"])), ("Sold on credit (owed)", ksh(k["credit"])),
     ]
     daily = db.execute(
         "SELECT left(created_at, 10) AS day, COUNT(*) AS n, SUM(items_count) AS items,"
@@ -78,7 +79,7 @@ def sales_sections(db, start, end):
 
 def inventory_sections(db, start, end):
     a, b = start.strftime(FMT), end.strftime(FMT)
-    prods = db.execute("SELECT * FROM products ORDER BY category, name").fetchall()
+    prods = db.execute("SELECT * FROM products WHERE active ORDER BY category, name").fetchall()
     retail = sum(p["quantity"] * p["selling_price"] for p in prods)
     low = [p for p in prods if p["quantity"] <= p["reorder_level"]]
     restocks = db.execute(
@@ -429,20 +430,44 @@ def api_types():
     return jsonify([{"id": k, "title": t, "description": d} for k, (t, d) in REPORT_TYPES.items()])
 
 
-@bp.get("/api/reports/download")
-def api_download():
+def requested_report():
+    """The report asked for in the query string (type, from/to or month). Raises ValueError."""
     kind = request.args.get("type", "sales")
-    fmt = request.args.get("format", "pdf")
-    if kind not in REPORT_TYPES or fmt not in MIME:
-        return jsonify(error="Unknown report type or format."), 400
+    if kind not in REPORT_TYPES:
+        raise ValueError("Unknown report type.")
+    if kind == "monthly":
+        start, end = month_bounds(request.args.get("month") or datetime.now().strftime("%Y-%m"))
+    else:
+        start, end = parse_dates()
+    return build_report(get_db(), kind, start, end)
+
+
+@bp.get("/api/reports/view")
+def api_view():
+    """The same report as the PDF/Excel, as data for showing on screen (cells already formatted)."""
     try:
-        if kind == "monthly":
-            start, end = month_bounds(request.args.get("month") or datetime.now().strftime("%Y-%m"))
-        else:
-            start, end = parse_dates()
+        rep = requested_report()
     except ValueError as e:
         return jsonify(error=str(e)), 400
-    rep = build_report(get_db(), kind, start, end)
+    groups = [{"name": g["name"], "kpis": [{"label": l, "value": v} for l, v in g["kpis"]],
+               "sections": [{"title": sec["title"], "note": sec["note"],
+                             "columns": [{"name": c["name"], "kind": c["kind"]} for c in sec["columns"]],
+                             "rows": [[fmt_cell(v, c["kind"]) for v, c in zip(r, sec["columns"])] for r in sec["rows"]]}
+                            for sec in g["sections"]]}
+              for g in rep["groups"]]
+    return jsonify({**{k: rep[k] for k in ("kind", "title", "period", "shop", "generated", "filename")},
+                    "groups": groups})
+
+
+@bp.get("/api/reports/download")
+def api_download():
+    fmt = request.args.get("format", "pdf")
+    if fmt not in MIME:
+        return jsonify(error="Unknown report format."), 400
+    try:
+        rep = requested_report()
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
     return send_file(io.BytesIO(render(rep, fmt)), mimetype=MIME[fmt], as_attachment=True,
                      download_name=f"{rep['filename']}.{fmt}")
 

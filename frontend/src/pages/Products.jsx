@@ -54,6 +54,41 @@ export default function Products() {
     }
   }
 
+  const editPrice = async (p) => {
+    const input = window.prompt(`New selling price for "${p.name}" (KSh):`, p.selling_price)
+    if (input === null || input.trim() === '') return
+    const price = Number(input.replace(/,/g, ''))
+    if (!Number.isFinite(price) || price < 0) return setError('Enter a valid selling price.')
+    if (price === p.selling_price) return
+    setError('')
+    setSuccess('')
+    try {
+      await api.updatePrice(p.id, price)
+      setSuccess(`${p.name}: price changed from ${ksh(p.selling_price)} to ${ksh(price)}.`)
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const removeProduct = async (p) => {
+    const ok = window.confirm(
+      `Remove "${p.name}" from the products list?
+
+It will no longer show for sales or restocking. Past sales and reports keep it.`,
+    )
+    if (!ok) return
+    setError('')
+    setSuccess('')
+    try {
+      await api.removeProduct(p.id)
+      setSuccess(`${p.name} was removed from the products list.`)
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   const filtered = products.filter((p) =>
     `${p.name} ${p.category}`.toLowerCase().includes(query.toLowerCase()),
   )
@@ -154,8 +189,15 @@ export default function Products() {
                     </button>
                   </td>
                   <td className="px-5 py-3"><StockBadge product={p} /></td>
-                  <td className="px-5 py-3 text-right">
+                  <td className="whitespace-nowrap px-5 py-3 text-right">
+                    {isOwner && (
+                      <button onClick={() => editPrice(p)} className="mr-3 text-sm font-medium text-slate-600 hover:underline">Edit price</button>
+                    )}
                     <button onClick={() => restock(p)} className="text-sm font-medium text-emerald-600 hover:underline">Restock</button>
+                    <button onClick={() => removeProduct(p)} title={`Remove ${p.name}`} aria-label={`Remove ${p.name}`}
+                      className="ml-3 inline-flex items-center gap-1 text-sm font-medium text-red-600 hover:underline">
+                      <Trash2 size={14} /> Remove
+                    </button>
                   </td>
                 </tr>
               ))}

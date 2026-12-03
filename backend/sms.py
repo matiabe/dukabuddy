@@ -221,7 +221,7 @@ def daily_summary(db, day=None, force=False):
     top = db.execute("SELECT p.name, SUM(s.quantity) AS units FROM sales s JOIN transactions t"
                      " ON t.id = s.transaction_id JOIN products p ON p.id = s.product_id"
                      " WHERE left(t.created_at, 10) = ? GROUP BY p.id ORDER BY units DESC LIMIT 1", (day,)).fetchone()
-    low = db.execute("SELECT COUNT(*) FROM products WHERE quantity <= reorder_level").fetchone()[0]
+    low = db.execute("SELECT COUNT(*) FROM products WHERE active AND quantity <= reorder_level").fetchone()[0]
     shop = s["shop_name"].split()[0] if s["shop_name"] else "Shop"
     base = f"{shop} {day[8:10]}/{day[5:7]}: {t['n']} sale(s), total {ksh(t['revenue'])}"
     tail = (f". Top: {top['name'][:30]} ({top['units']})" if top else "") + f". Low stock items: {low}."

@@ -41,7 +41,15 @@ export default function ReceiptModal({ tx, onClose, children, draft = false, onR
           {tx.discount > 0 && <Row label={`Points used (${tx.points_redeemed})`} value={`-${ksh(tx.discount)}`} />}
           {tx.price_cut > 0 && <Row label="Agreed price reduction" value={`-${ksh(tx.price_cut)}`} />}
           <Row label="TOTAL" value={ksh(tx.total)} bold />
-          <Row label={`Paid (${tx.payment_method})`} value={ksh(tx.amount_paid)} />
+          {tx.credit_amount > 0 ? (
+            <>
+              <Row label={`Paid now${tx.paid_now_method ? ` (${tx.paid_now_method})` : ''}`} value={ksh(tx.amount_paid)} />
+              <Row label="BALANCE ON CREDIT" value={ksh(tx.credit_amount)} bold />
+              {tx.debtor_name && <p className="text-xs text-slate-500">Owed by: {tx.debtor_name}</p>}
+            </>
+          ) : (
+            <Row label={`Paid (${tx.payment_method})`} value={ksh(tx.amount_paid)} />
+          )}
           {tx.change_given > 0 && <Row label="Change" value={ksh(tx.change_given)} />}
           <p className="mt-2 text-xs text-slate-500">{tx.items_count} item(s)</p>
           {tx.served_by && <p className="text-xs text-slate-500">Served by: {tx.served_by}</p>}

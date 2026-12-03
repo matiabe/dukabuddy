@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Gift, Minus, Plus, Receipt, RotateCcw, Search, ShoppingCart, Trash2 } from 'lucide-react'
-import { api, ksh } from '../api.js'
+import { api, isoDate, ksh } from '../api.js'
 import { useAuth } from '../auth.jsx'
 import ReceiptModal from '../components/Receipt.jsx'
 import { Alert, Button, Card, Field, PageHeader, TierBadge, inputClass } from '../components/ui.jsx'
 
 const METHODS = ['Cash', 'M-Pesa', 'Card', 'Credit']
+const PAID_NOW_METHODS = ['Cash', 'M-Pesa', 'Card']
 // Phones/tablets: don't pop the keyboard up over the products on page load
 const HAS_MOUSE = typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches
 
@@ -26,12 +27,22 @@ export default function Sales({ navigate }) {
   const [draft, setDraft] = useState(false) // receipt shown is a preview; nothing is saved until the sale is recorded
   const [printError, setPrintError] = useState('')
   const [warnings, setWarnings] = useState([])
+  // Credit (debt) sales: all on credit, or part paid now; the rest goes to the debtors book
+  const [debtors, setDebtors] = useState([])
+  const [creditMode, setCreditMode] = useState('full')
+  const [paidNow, setPaidNow] = useState('')
+  const [paidNowMethod, setPaidNowMethod] = useState('Cash')
+  const [debtorId, setDebtorId] = useState('') // '' = new debtor
+  const [debtorName, setDebtorName] = useState('')
+  const [debtorPhone, setDebtorPhone] = useState('')
+  const [dueDate, setDueDate] = useState('')
   const { user } = useAuth()
   const cartRef = useRef(null)
 
   const load = () => {
     api.products().then(setProducts).catch((e) => setError(e.message))
     api.customers().then(setCustomers).catch((e) => setError(e.message))
+    api.debts().then((r) => setDebtors(r.debts.filter((d) => d.kind === 'debtor'))).catch(() => {})
   }
   useEffect(load, [])
 
@@ -88,12 +99,23 @@ export default function Sales({ navigate }) {
   const discount = customer ? Math.min(Number(redeem) || 0, maxRedeem) : 0
   const total = round2(subtotal - discount) // at the prices on the cart lines
   // Amount received: below the total = price agreed with the customer; above it = change (cash only)
-  const received = cash !== ''
+  const isCredit = method === 'Credit'
+  const received = !isCredit && cash !== ''
   const cashNum = Number(cash) || 0
   const priceCut = received && cashNum > 0 && cashNum < total ? round2(total - cashNum) : 0
   const toPay = round2(total - priceCut)
   const change = method === 'Cash' && received ? round2(Math.max(0, cashNum - total)) : 0
-  const badAmount = received && (cashNum <= 0 || (method !== 'Cash' && cashNum > total))
+  // Credit: paid now (0 when all on credit) and what is still owed
+  const paidNowNum = isCredit && creditMode === 'part' ? round2(Number(paidNow) || 0) : 0
+  const owed = isCredit ? round2(toPay - paidNowNum) : 0
+  const debtor = debtors.find((d) => String(d.id) === String(debtorId))
+  const creditName = debtor ? debtor.name : (debtorName.trim() || customer?.name || '')
+  const creditProblem = !isCredit ? ''
+    : creditMode === 'part' && !(paidNowNum > 0) ? 'Enter the amount paid now.'
+    : creditMode === 'part' && paidNowNum >= toPay ? 'Amount paid now must be less than the total (otherwise it is not a credit sale).'
+    : !creditName ? "Choose a debtor or enter the customer's name."
+    : ''
+  const badAmount = (received && (cashNum <= 0 || (method !== 'Cash' && cashNum > total))) || (isCredit && cart.length > 0 && !!creditProblem)
   const pointsToEarn = customer ? Math.floor(Math.floor(toPay / 100) * customer.multiplier) : 0
 
   const reset = () => {
@@ -102,6 +124,13 @@ export default function Sales({ navigate }) {
     setRedeem('')
     setCash('')
     setMethod('Cash')
+    setCreditMode('full')
+    setPaidNow('')
+    setPaidNowMethod('Cash')
+    setDebtorId('')
+    setDebtorName('')
+    setDebtorPhone('')
+    setDueDate('')
   }
 
   // Step 1: show the receipt as a preview. Nothing is recorded yet.
@@ -117,8 +146,11 @@ export default function Sales({ navigate }) {
       })),
       subtotal, discount, points_redeemed: discount, total: toPay, price_cut: priceCut, price_edits: priceEdits,
       payment_method: method,
-      amount_paid: received ? cashNum : toPay,
+      amount_paid: isCredit ? paidNowNum : received ? cashNum : toPay,
       change_given: change,
+      credit_amount: owed,
+      debtor_name: isCredit ? creditName : null,
+      paid_now_method: isCredit && paidNowNum > 0 ? paidNowMethod : null,
       items_count: items,
       served_by: user.name,
       customer_name: customer?.name,
@@ -137,7 +169,14 @@ export default function Sales({ navigate }) {
         customer_id: customerId || null,
         redeem_points: discount,
         payment_method: method,
-        amount_paid: received ? cashNum : null,
+        amount_paid: isCredit ? paidNowNum : received ? cashNum : null,
+        credit: isCredit ? {
+          debt_id: debtorId || null,
+          name: debtorId ? null : debtorName.trim() || null,
+          phone: debtorId ? null : debtorPhone.trim() || null,
+          due_date: dueDate || null,
+          paid_now_method: paidNowNum > 0 ? paidNowMethod : null,
+        } : undefined,
       })
       // Render the real receipt (with its receipt number) before the print dialog opens
       flushSync(() => {
@@ -304,10 +343,60 @@ export default function Sales({ navigate }) {
                 ))}
               </div>
             </div>
-            <Field label="Amount received (optional)">
-              <input type="number" min="0" inputMode="decimal" className={inputClass} placeholder={total ? String(total) : ''} value={cash} onChange={(e) => setCash(e.target.value)} />
-            </Field>
-            <p className="-mt-2 text-xs text-slate-400">Agreed a lower price? Type what the customer actually paid and the sale is recorded at that amount.</p>
+            {isCredit ? (
+              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3">
+                <p className="text-sm font-semibold text-amber-900">Sale on credit (debt)</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[['full', 'Full amount on debt'], ['part', 'Part paid now']].map(([k, label]) => (
+                    <button key={k} type="button" onClick={() => setCreditMode(k)}
+                      className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${creditMode === k ? 'border-amber-600 bg-amber-600 text-white' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {creditMode === 'part' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Paid now (KSh)">
+                      <input type="number" min="0" inputMode="decimal" className={inputClass} value={paidNow} onChange={(e) => setPaidNow(e.target.value)} />
+                    </Field>
+                    <Field label="Paid via">
+                      <select className={inputClass} value={paidNowMethod} onChange={(e) => setPaidNowMethod(e.target.value)}>
+                        {PAID_NOW_METHODS.map((m) => <option key={m}>{m}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                )}
+                <Field label="Debtor">
+                  <select className={inputClass} value={debtorId} onChange={(e) => setDebtorId(e.target.value)}>
+                    <option value="">+ New debtor</option>
+                    {debtors.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}{d.phone ? ` · ${d.phone}` : ''} · owes {ksh(d.balance)}</option>
+                    ))}
+                  </select>
+                </Field>
+                {!debtorId && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Name">
+                      <input className={inputClass} value={debtorName} placeholder={customer?.name || ''} onChange={(e) => setDebtorName(e.target.value)} />
+                    </Field>
+                    <Field label="Phone (optional)">
+                      <input className={inputClass} inputMode="tel" value={debtorPhone} placeholder={customer?.phone || ''} onChange={(e) => setDebtorPhone(e.target.value)} />
+                    </Field>
+                  </div>
+                )}
+                <Field label="Pay by (optional)">
+                  <input type="date" className={inputClass} value={dueDate} min={isoDate(0)} onChange={(e) => setDueDate(e.target.value)} />
+                </Field>
+                <p className="text-xs text-slate-500">The amount owed is added to Debtors automatically when the sale is recorded.</p>
+              </div>
+            ) : (
+              <>
+                <Field label="Amount received (optional)">
+                  <input type="number" min="0" inputMode="decimal" className={inputClass} placeholder={total ? String(total) : ''} value={cash} onChange={(e) => setCash(e.target.value)} />
+                </Field>
+                <p className="-mt-2 text-xs text-slate-400">Agreed a lower price? Type what the customer actually paid and the sale is recorded at that amount.</p>
+              </>
+            )}
 
             <div className="rounded-xl bg-slate-50 p-4 text-sm">
               {priceEdits !== 0 && (
@@ -325,9 +414,15 @@ export default function Sales({ navigate }) {
               {change > 0 && (
                 <div className="flex justify-between font-semibold text-emerald-700"><span>Change</span><span>{ksh(change)}</span></div>
               )}
+              {isCredit && (
+                <>
+                  <div className="flex justify-between text-slate-500"><span>Paid now</span><span>{ksh(paidNowNum)}</span></div>
+                  <div className="flex justify-between font-semibold text-amber-700"><span>On debt{creditName ? ` (${creditName})` : ''}</span><span>{ksh(owed)}</span></div>
+                </>
+              )}
               {badAmount && (
                 <p className="mt-1 text-xs font-medium text-red-600">
-                  {cashNum <= 0 ? 'Amount received must be more than zero.' : `${method} payments can't be more than the total (no change is given).`}
+                  {isCredit ? creditProblem : cashNum <= 0 ? 'Amount received must be more than zero.' : `${method} payments can't be more than the total (no change is given).`}
                 </p>
               )}
               {customer && (

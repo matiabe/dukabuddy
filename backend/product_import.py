@@ -184,7 +184,7 @@ def cost_from_selling(selling):
 
 def apply(db, items, commit):
     """Classify items as new/updated (and save them when commit=True)."""
-    existing = {r["name"].lower(): dict(r) for r in db.execute("SELECT * FROM products").fetchall()}
+    existing = {r["name"].lower(): dict(r) for r in db.execute("SELECT * FROM products WHERE active").fetchall()}
     created, updated, unchanged = [], [], 0
     fields = ("category", "selling_price", "quantity", "reorder_level")  # buying price is saved but not shown
     for it in items:

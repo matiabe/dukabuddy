@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FileSpreadsheet, FileText, Mail } from 'lucide-react'
+import { Eye, FileSpreadsheet, FileText, Mail, Printer, X } from 'lucide-react'
 import { api, isoDate, when } from '../api.js'
 import { Alert, Button, Card, Field, PageHeader, inputClass } from '../components/ui.jsx'
 
@@ -28,6 +28,8 @@ export default function Reports() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [sending, setSending] = useState(false)
+  const [viewing, setViewing] = useState(null) // report data shown on screen
+  const [loadingView, setLoadingView] = useState(false)
 
   const loadHistory = () => api.monthlyReports().then(setHistory).catch(() => {})
   useEffect(() => {
@@ -43,8 +45,20 @@ export default function Reports() {
 
   const isMonthly = type === 'monthly'
   const invalid = !isMonthly && (!from || !to || to < from)
-  const url = (fmt) =>
-    `/api/reports/download?type=${type}&format=${fmt}&` + (isMonthly ? `month=${month}` : `from=${from}&to=${to}`)
+  const query = `type=${type}&` + (isMonthly ? `month=${month}` : `from=${from}&to=${to}`)
+  const url = (fmt) => `/api/reports/download?format=${fmt}&${query}`
+
+  const view = async () => {
+    setLoadingView(true)
+    setError('')
+    try {
+      setViewing(await api.viewReport(query))
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoadingView(false)
+    }
+  }
 
   const sendNow = async () => {
     setSending(true)
@@ -108,8 +122,11 @@ export default function Reports() {
             </>
           )}
 
-          <h2 className="mb-3 mt-6 font-semibold text-slate-900">3. Download</h2>
+          <h2 className="mb-3 mt-6 font-semibold text-slate-900">3. View or download</h2>
           <div className="flex flex-wrap gap-3">
+            <Button onClick={view} disabled={invalid || loadingView} className="bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300">
+              <Eye size={16} /> {loadingView ? 'Opening…' : 'View report'}
+            </Button>
             <a href={invalid ? undefined : url('pdf')} aria-disabled={invalid}
               className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white ${invalid ? 'pointer-events-none bg-slate-300' : 'bg-red-600 hover:bg-red-700'}`}>
               <FileText size={16} /> Download PDF
@@ -119,7 +136,8 @@ export default function Reports() {
               <FileSpreadsheet size={16} /> Download Excel
             </a>
           </div>
-          <p className="mt-2 text-xs text-slate-400">Files are named like <code>NyamsComm_Sales_Report_2026-10-01_to_2026-10-31.pdf</code></p>
+          {!viewing && <div className="mt-3"><Alert>{error}</Alert></div>}
+          <p className="mt-2 text-xs text-slate-400">View shows the report here without downloading. Files are named like <code>NyamsComm_Sales_Report_2026-10-01_to_2026-10-31.pdf</code></p>
         </Card>
 
         <Card className="p-5">
@@ -154,6 +172,74 @@ export default function Reports() {
           </ul>
         </Card>
       </div>
+
+      {viewing && <ReportViewer rep={viewing} onClose={() => setViewing(null)} pdfUrl={url('pdf')} xlsxUrl={url('xlsx')} />}
     </>
+  )
+}
+
+// The report on screen: same figures and tables as the PDF / Excel file
+function ReportViewer({ rep, onClose, pdfUrl, xlsxUrl }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  const right = (kind) => (['money', 'int', 'pct'].includes(kind) ? 'text-right' : 'text-left')
+  return (
+    <div className="report-modal fixed inset-0 z-50 flex items-stretch justify-center bg-slate-900/50 p-2 sm:p-6" onClick={onClose}>
+      <div className="report-box flex w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="no-print flex flex-wrap items-center gap-2 border-b border-slate-200 bg-emerald-600 px-4 py-3 text-white">
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold">{rep.title}</p>
+            <p className="truncate text-xs text-emerald-50">{rep.shop} · {rep.period} · generated {rep.generated}</p>
+          </div>
+          <a href={pdfUrl} className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"><FileText size={14} /> PDF</a>
+          <a href={xlsxUrl} className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"><FileSpreadsheet size={14} /> Excel</a>
+          <button onClick={() => window.print()} className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"><Printer size={14} /> Print</button>
+          <button onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 hover:bg-white/20"><X size={18} /></button>
+        </div>
+        <div className="print-report flex-1 overflow-y-auto p-4 sm:p-6">
+          <h2 className="text-xl font-bold text-slate-900">{rep.title}</h2>
+          <p className="mb-4 text-sm text-slate-500">Period: {rep.period}</p>
+          {rep.groups.map((g) => (
+            <section key={g.name} className="mb-8">
+              {rep.groups.length > 1 && <h3 className="mb-3 text-lg font-semibold text-emerald-700">{g.name}</h3>}
+              <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                {g.kpis.map((k) => (
+                  <div key={k.label} className="rounded-xl bg-slate-100 px-3 py-2">
+                    <p className="text-xs text-slate-500">{k.label}</p>
+                    <p className="text-base font-bold text-slate-900">{k.value}</p>
+                  </div>
+                ))}
+              </div>
+              {g.sections.map((sec) => (
+                <div key={sec.title} className="mb-6">
+                  <h4 className="mb-2 text-sm font-semibold text-slate-900">{sec.title} ({sec.rows.length})</h4>
+                  {sec.rows.length === 0 ? (
+                    <p className="text-sm italic text-slate-500">{sec.note || 'Nothing in this period.'}</p>
+                  ) : (
+                    <div className="overflow-x-auto rounded-lg border border-slate-200">
+                      <table className="w-full text-sm">
+                        <thead className="bg-slate-800 text-xs text-white">
+                          <tr>{sec.columns.map((c) => <th key={c.name} className={`whitespace-nowrap px-3 py-2 font-semibold ${right(c.kind)}`}>{c.name}</th>)}</tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {sec.rows.map((r, i) => (
+                            <tr key={i} className="even:bg-slate-50">
+                              {r.map((v, j) => <td key={j} className={`px-3 py-1.5 ${right(sec.columns[j].kind)} ${right(sec.columns[j].kind) === 'text-right' ? 'whitespace-nowrap' : ''}`}>{v}</td>)}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
   )
 }

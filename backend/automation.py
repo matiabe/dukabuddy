@@ -126,6 +126,7 @@ def performance(db, days=None, settings=None, start=None, end=None):
         ) w ON w.product_id = p.id
         LEFT JOIN (SELECT product_id, MAX(created_at) AS last_sold_at FROM sales GROUP BY product_id) l
             ON l.product_id = p.id
+        WHERE p.active
         """,
         (start.strftime(fmt), end.strftime(fmt)),
     ).fetchall()
@@ -343,7 +344,7 @@ def run_automation(db, trigger="scheduler"):
 
     # 1. Low stock -> purchase orders (auto for established products, review for new ones)
     perf = {d["id"]: d for d in performance(db, settings=s)["products"]}
-    low = db.execute("SELECT * FROM products WHERE quantity <= reorder_level ORDER BY name").fetchall()
+    low = db.execute("SELECT * FROM products WHERE active AND quantity <= reorder_level ORDER BY name").fetchall()
     created = []
     for p in low:
         if open_order(db, p["id"]):
@@ -501,7 +502,7 @@ def api_create_po():
         return jsonify(error="Choose a product and a valid quantity."), 400
     if qty <= 0:
         return jsonify(error="Quantity must be greater than zero."), 400
-    p = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+    p = db.execute("SELECT * FROM products WHERE id = ? AND active", (pid,)).fetchone()
     if p is None:
         return jsonify(error="Product not found."), 404
     if open_order(db, pid):

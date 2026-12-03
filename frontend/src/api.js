@@ -38,6 +38,9 @@ export const api = {
   overview: (from, to) => request(`/overview?from=${from}&to=${to}`),
   products: () => request('/products'),
   addProduct: (p) => request('/products', { method: 'POST', body: p }),
+  updatePrice: (id, selling_price) =>
+    request(`/products/${id}/price`, { method: 'PUT', body: { selling_price } }),
+  removeProduct: (id) => request(`/products/${id}`, { method: 'DELETE' }),
   importProducts: (file, commit) => upload(`/products/import${commit ? '?commit=1' : ''}`, file),
   restock: (id, quantity, unit_cost) =>
     request(`/products/${id}/restock`, { method: 'POST', body: { quantity, unit_cost } }),
@@ -90,6 +93,7 @@ export const api = {
   smsSummaryNow: () => request('/sms/summary', { method: 'POST' }),
   reportTypes: () => request('/reports/types'),
   monthlyReports: () => request('/reports/monthly'),
+  viewReport: (query) => request(`/reports/view?${query}`),
   sendMonthly: (month) => request('/reports/monthly/send', { method: 'POST', body: { month } }),
   ask: (question, history) => request('/assistant', { method: 'POST', body: { question, history } }),
 }

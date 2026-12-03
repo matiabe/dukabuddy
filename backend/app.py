@@ -148,6 +148,18 @@ SCHEMA = [
         removed_by TEXT NOT NULL,
         removed_at TEXT NOT NULL DEFAULT local_now()
     )""",
+    # removed products are hidden, not deleted: past sales, restocks and receipts still point at them
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS removed_at TEXT",
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS removed_by TEXT",
+    # a removed product's name can be used again by a new product
+    "ALTER TABLE products DROP CONSTRAINT IF EXISTS products_name_key",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_products_active_name ON products (name) WHERE active",
+    # sales on credit: credit_amount is what the customer still owes; it is added to debts row debt_id.
+    # paid_now_method: how the part paid at the till was paid (Cash / M-Pesa / Card)
+    "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS credit_amount DOUBLE PRECISION NOT NULL DEFAULT 0",
+    "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS debt_id INTEGER",
+    "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS paid_now_method TEXT",
 ]
 
 
@@ -374,7 +386,7 @@ def fetch_product(db, pid):
 def low_stock_products(db):
     rows = db.execute(
         PRODUCT_QUERY
-        + " WHERE p.quantity <= p.reorder_level ORDER BY (p.quantity * 1.0 / GREATEST(p.reorder_level, 1)), p.name"
+        + " WHERE p.active AND p.quantity <= p.reorder_level ORDER BY (p.quantity * 1.0 / GREATEST(p.reorder_level, 1)), p.name"
     ).fetchall()
     return [product_dict(r) for r in rows]
 
@@ -382,7 +394,7 @@ def low_stock_products(db):
 # ---------------- Products ----------------
 @app.get("/api/products")
 def list_products():
-    rows = get_db().execute(PRODUCT_QUERY + " ORDER BY p.name").fetchall()
+    rows = get_db().execute(PRODUCT_QUERY + " WHERE p.active ORDER BY p.name").fetchall()
     return jsonify([product_dict(r) for r in rows])
 
 
@@ -415,6 +427,43 @@ def add_product():
     except IntegrityError:
         return jsonify(error=f"A product named '{name}' already exists."), 409
     return jsonify(fetch_product(db, cur.lastrowid)), 201
+
+
+@app.put("/api/products/<int:pid>/price")
+def update_product_price(pid):
+    """Change a product's selling price (owner only). Past sales keep the price they were sold at."""
+    data = request.get_json(silent=True) or {}
+    try:
+        selling = round(float(data["selling_price"]), 2)
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="Enter a valid selling price."), 400
+    if selling != selling or selling < 0 or selling == float("inf"):
+        return jsonify(error="Enter a valid selling price."), 400
+    db = get_db()
+    if db.execute("UPDATE products SET selling_price = ? WHERE id = ? AND active", (selling, pid)).rowcount == 0:
+        return jsonify(error="Product not found."), 404
+    db.commit()
+    return jsonify(fetch_product(db, pid))
+
+
+@app.delete("/api/products/<int:pid>")
+def remove_product(pid):
+    """Owner and staff: take a product off the shop's list. It is hidden rather than deleted so past sales,
+    receipts, restocks and reports still show it. Any open purchase order for it is cancelled."""
+    db = get_db()
+    try:
+        row = db.execute("UPDATE products SET active = FALSE, removed_at = local_now(), removed_by = ?"
+                         " WHERE id = ? AND active RETURNING name", (auth.current_user()["name"], pid)).fetchone()
+        if row is None:
+            db.rollback()
+            return jsonify(error="Product not found. It may already have been removed."), 404
+        db.execute("UPDATE purchase_orders SET status = 'cancelled', updated_at = local_now()"
+                   " WHERE product_id = ? AND status IN ('pending_review', 'ordered')", (pid,))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return jsonify(ok=True, name=row["name"])
 
 
 @app.post("/api/products/import")
@@ -456,9 +505,9 @@ def restock_product(pid):
     if qty <= 0:
         return jsonify(error="Quantity must be greater than zero."), 400
     db = get_db()
-    product = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+    product = db.execute("SELECT * FROM products WHERE id = ? AND active", (pid,)).fetchone()
     if product is None:
-        return jsonify(error="Product not found."), 404
+        return jsonify(error="Product not found. It may have been removed."), 404
     # Optional: actual cost paid per unit this time; defaults to the product's buying price
     try:
         unit_cost = float(data.get("unit_cost") or product["buying_price"])
@@ -508,9 +557,10 @@ def edit_restock(rid):
         return jsonify(error="Enter a valid quantity."), 400
     if qty <= 0:
         return jsonify(error="Quantity must be greater than zero."), 400
-    product = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+    product = db.execute("SELECT * FROM products WHERE id = ? AND (active OR id = ?)",
+                         (pid, old["product_id"])).fetchone()
     if product is None:
-        return jsonify(error="Product not found."), 404
+        return jsonify(error="Product not found. It may have been removed."), 404
     # Same product: keep what was paid per unit. Different product: use that product's buying price.
     unit_cost = old["unit_cost"] if pid == old["product_id"] else product["buying_price"]
     try:
@@ -580,8 +630,11 @@ class SaleError(Exception):
         self.status = status
 
 
-def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amount_paid=None):
-    """Create one receipt with many line items. All-or-nothing: any problem rolls everything back."""
+def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amount_paid=None, credit=None):
+    """Create one receipt with many line items. All-or-nothing: any problem rolls everything back.
+
+    payment_method "Credit": amount_paid is the part paid now (0 = all on credit) and the rest is added to the
+    debtors book. credit = {debt_id (an existing debtor) or name + phone, due_date, paid_now_method}."""
     if not items:
         raise SaleError("Add at least one product to the sale.")
     if payment_method not in PAYMENT_METHODS:
@@ -608,9 +661,9 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
     products, wanted, merged = {}, {}, {}
     for pid, qty, price in requested:
         if pid not in products:
-            p = db.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+            p = db.execute("SELECT * FROM products WHERE id = ? AND active", (pid,)).fetchone()
             if p is None:
-                raise SaleError("Product not found.", 404)
+                raise SaleError("Product not found. It may have been removed from the shop.", 404)
             products[pid] = p
         price = products[pid]["selling_price"] if price is None else price
         wanted[pid] = wanted.get(pid, 0) + qty
@@ -640,9 +693,21 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
     total = subtotal - discount
 
     # Amount received: less than the total = a price agreed with the customer (recorded as price_cut);
-    # more than the total = change (cash only).
-    price_cut = 0
-    if amount_paid not in (None, ""):
+    # more than the total = change (cash only). On Credit, less than the total = the rest is owed.
+    price_cut, credit_amount, paid_now_method, debtor = 0, 0, None, None
+    if payment_method == "Credit":
+        paid = round(float(amount_paid or 0), 2)
+        if paid != paid or paid < 0:
+            raise SaleError("Amount paid now cannot be negative.")
+        if paid >= total:
+            raise SaleError("The amount paid now covers the whole total. Choose Cash, M-Pesa or Card instead of Credit.")
+        credit_amount = round(total - paid, 2)
+        debtor = find_debtor(db, credit or {}, customer)
+        if paid > 0:
+            paid_now_method = (credit or {}).get("paid_now_method")
+            if paid_now_method not in CREDIT_PAID_NOW_METHODS:
+                raise SaleError("Choose how the part paid now was paid (Cash, M-Pesa or Card).")
+    elif amount_paid not in (None, ""):
         paid = round(float(amount_paid), 2)
         if paid <= 0:
             raise SaleError("Amount received must be more than zero.")
@@ -659,7 +724,7 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
             "INSERT INTO transactions (customer_id, subtotal, discount, total, items_count, payment_method,"
             " amount_paid, change_given, points_earned, points_redeemed, price_cut, price_edits)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (customer_id, subtotal, discount, total, sum(wanted.values()), payment_method, paid, paid - total,
+            (customer_id, subtotal, discount, total, sum(wanted.values()), payment_method, paid, max(paid - total, 0),
              earned, redeem, price_cut, price_edits),
         ).lastrowid
         reduction = discount + price_cut
@@ -691,6 +756,10 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
                 db.execute("INSERT INTO loyalty_points (customer_id, points, type, reason) VALUES (?, ?, 'earn', ?)",
                            (customer_id, earned, f"Purchase, receipt {receipt}"))
             db.execute("UPDATE customers SET points = points + ? WHERE id = ?", (earned - redeem, customer_id))
+        if credit_amount:
+            debt_id = add_sale_debt(db, tid, debtor, credit_amount, total, paid)
+            db.execute("UPDATE transactions SET credit_amount = ?, debt_id = ?, paid_now_method = ? WHERE id = ?",
+                       (credit_amount, debt_id, paid_now_method, tid))
         db.commit()
     except Exception:
         db.rollback()
@@ -698,16 +767,68 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
     return tid
 
 
+CREDIT_PAID_NOW_METHODS = ("Cash", "M-Pesa", "Card")
+
+
+def find_debtor(db, credit, customer):
+    """Who owes the money on a credit sale: an existing debtor (debt_id), else an existing debtor with the same
+    phone number, else a new debtor. Name/phone default to the loyalty customer on the sale."""
+    due = str(credit.get("due_date") or "").strip()[:10] or None
+    if credit.get("debt_id"):
+        try:
+            did = int(credit["debt_id"])
+        except (TypeError, ValueError):
+            raise SaleError("Choose a valid debtor.")
+        row = db.execute("SELECT id, name FROM debts WHERE id = ? AND kind = 'debtor'", (did,)).fetchone()
+        if row is None:
+            raise SaleError("That debtor was not found. It may have been deleted.", 404)
+        return {"id": row["id"], "name": row["name"], "due_date": due}
+    name = str(credit.get("name") or (customer["name"] if customer else "")).strip()[:120]
+    phone = str(credit.get("phone") or (customer["phone"] if customer else "")).strip()[:30]
+    if not name:
+        raise SaleError("Enter the name of the customer taking goods on credit.")
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) >= 9:  # same phone number = same person: add to their existing balance
+        row = db.execute(
+            "SELECT id, name FROM debts WHERE kind = 'debtor'"
+            " AND right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 9) = ? ORDER BY id LIMIT 1",
+            (digits[-9:],)).fetchone()
+        if row:
+            return {"id": row["id"], "name": row["name"], "due_date": due}
+    return {"id": None, "name": name, "phone": phone or None, "due_date": due}
+
+
+def add_sale_debt(db, tid, debtor, amount, total, paid):
+    """Record what is still owed on credit sale tid in the debtors book. Returns the debts row id."""
+    receipt, user = receipt_no(tid), auth.current_user()["name"]
+    note = f"Goods on credit, receipt {receipt}" + (
+        f" (total {_ksh(total)}, paid {_ksh(paid)} now)" if paid else f" (total {_ksh(total)})")
+    if debtor["id"]:
+        row = db.execute("SELECT balance FROM debts WHERE id = ? FOR UPDATE", (debtor["id"],)).fetchone()
+        balance = round(row["balance"] + amount, 2)
+        db.execute("UPDATE debts SET balance = ?, due_date = COALESCE(?, due_date), updated_at = local_now()"
+                   " WHERE id = ?", (balance, debtor["due_date"], debtor["id"]))
+        did = debtor["id"]
+    else:
+        balance = amount
+        did = db.execute("INSERT INTO debts (kind, name, phone, due_date, balance, created_by)"
+                         " VALUES ('debtor', ?, ?, ?, ?, ?)",
+                         (debtor["name"], debtor["phone"], debtor["due_date"], amount, user)).lastrowid
+    db.execute("INSERT INTO debt_entries (debt_id, type, amount, balance_after, note, user_name)"
+               " VALUES (?, 'add', ?, ?, ?, ?)", (did, amount, balance, note, user))
+    return did
+
+
 def receipt_no(tid):
     return f"DB-{tid:05d}"
 
 
 TRANSACTION_QUERY = """
-    SELECT t.*, c.name AS customer_name, c.phone AS customer_phone, u.name AS served_by,
+    SELECT t.*, c.name AS customer_name, c.phone AS customer_phone, u.name AS served_by, dbt.name AS debtor_name,
         (SELECT COALESCE(SUM(s.total - COALESCE(s.unit_cost, 0) * s.quantity), 0) FROM sales s
          WHERE s.transaction_id = t.id) AS profit
     FROM transactions t LEFT JOIN customers c ON c.id = t.customer_id
-    LEFT JOIN users u ON u.id = t.user_id
+    LEFT JOIN users u ON u.id = t.user_id LEFT JOIN debts dbt ON dbt.id = t.debt_id
 """
 
 
@@ -744,8 +865,9 @@ def run_checkout(data):
     try:
         customer_id = int(data["customer_id"]) if data.get("customer_id") else None
         redeem = int(data.get("redeem_points") or 0)
+        credit = data.get("credit") if isinstance(data.get("credit"), dict) else None
         tid = checkout(db, data.get("items") or [], customer_id, redeem,
-                       data.get("payment_method") or "Cash", data.get("amount_paid"))
+                       data.get("payment_method") or "Cash", data.get("amount_paid"), credit)
         db.execute("UPDATE transactions SET user_id = ? WHERE id = ?", (auth.current_user()["id"], tid))
         db.commit()
     except SaleError as e:
@@ -798,6 +920,18 @@ def remove_transaction(tid):
             # points earned on this sale come off, points spent on it are given back (never below zero)
             db.execute("UPDATE customers SET points = GREATEST(points - ? + ?, 0) WHERE id = ?",
                        (tx["points_earned"], tx["points_redeemed"], tx["customer_id"]))
+        if tx["credit_amount"] and tx["debt_id"]:
+            # take the amount this sale added back off the debtor (never below zero)
+            d = db.execute("SELECT balance FROM debts WHERE id = ? FOR UPDATE", (tx["debt_id"],)).fetchone()
+            if d is not None:
+                new_balance = round(max(d["balance"] - tx["credit_amount"], 0), 2)
+                if new_balance != round(d["balance"], 2):
+                    db.execute("UPDATE debts SET balance = ?, updated_at = local_now() WHERE id = ?",
+                               (new_balance, tx["debt_id"]))
+                    db.execute("INSERT INTO debt_entries (debt_id, type, amount, balance_after, note, user_name)"
+                               " VALUES (?, 'adjust', ?, ?, ?, ?)",
+                               (tx["debt_id"], round(new_balance - d["balance"], 2), new_balance,
+                                f"Sale {tx['receipt_no']} removed: {reason}"[:200], auth.current_user()["name"]))
         if sale_ids:
             marks = ",".join("?" * len(sale_ids))
             db.execute(f"DELETE FROM loyalty_points WHERE sale_id IN ({marks})", sale_ids)
@@ -1033,14 +1167,14 @@ def award_bonus(cid):
 @app.get("/api/dashboard")
 def dashboard():
     db = get_db()
-    total_products = db.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+    total_products = db.execute("SELECT COUNT(*) FROM products WHERE active").fetchone()[0]
     today = db.execute(
         "SELECT COALESCE(SUM(total), 0) AS revenue, COUNT(*) AS count, COALESCE(SUM(items_count), 0) AS items"
         " FROM transactions WHERE left(created_at, 10) = left(local_now(), 10)"
     ).fetchone()
     inv = db.execute(
         "SELECT COALESCE(SUM(quantity * selling_price), 0) AS retail_value,"
-        " COALESCE(SUM(quantity), 0) AS units FROM products"
+        " COALESCE(SUM(quantity), 0) AS units FROM products WHERE active"
     ).fetchone()
     recent = transaction_dicts(db, db.execute(
         TRANSACTION_QUERY + " ORDER BY t.created_at DESC, t.id DESC LIMIT 5").fetchall())
@@ -1113,12 +1247,12 @@ def overview():
         " GROUP BY p.id ORDER BY amount DESC, p.name", (start, end)).fetchall()
     stock = db.execute(
         "SELECT id, name, category, quantity, selling_price, quantity * selling_price AS value,"
-        " quantity <= reorder_level AS low FROM products ORDER BY name").fetchall()
+        " quantity <= reorder_level AS low FROM products WHERE active ORDER BY name").fetchall()
     st = db.execute(
         "SELECT COUNT(*) AS products, COALESCE(SUM(quantity), 0) AS units,"
         " COALESCE(SUM(quantity * selling_price), 0) AS retail_value,"
         " COALESCE(SUM(CASE WHEN quantity = 0 THEN 1 ELSE 0 END), 0) AS out_of_stock,"
-        " COALESCE(SUM(CASE WHEN quantity <= reorder_level THEN 1 ELSE 0 END), 0) AS low FROM products").fetchone()
+        " COALESCE(SUM(CASE WHEN quantity <= reorder_level THEN 1 ELSE 0 END), 0) AS low FROM products WHERE active").fetchone()
     return jsonify(
         period={"from": start, "to": end, "today": today},
         sales={**dict(k), "by_payment": [dict(r) for r in by_payment], "by_staff": [dict(r) for r in by_staff]},
@@ -1151,7 +1285,7 @@ def gather_shop_data(db):
         "            WHERE created_at >= local_now('-30 days') GROUP BY product_id) s30 ON s30.product_id = p.id"
         " LEFT JOIN (SELECT product_id, SUM(quantity) AS qty, MAX(created_at) AS last_sold FROM sales"
         "            GROUP BY product_id) sa ON sa.product_id = p.id"
-        " ORDER BY p.name").fetchall()]
+        " WHERE p.active ORDER BY p.name").fetchall()]
     today = "LEFT(local_now(), 10)"
     periods = {
         "today": _period_sales(db, today),
