@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Archive, FileSpreadsheet, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react'
+import { Archive, Download, FileSpreadsheet, FileText, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react'
 import { api, ksh, when } from '../api.js'
 import { Alert, Button, Card, Field, PageHeader, StarRating, StockBadge, inputClass } from '../components/ui.jsx'
 import ImportProducts from '../components/ImportProducts.jsx'
@@ -213,10 +213,14 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
       )}
 
       <Card>
-        <div className="border-b border-slate-100 p-4">
-          <div className="relative max-w-sm">
+        <div className="flex flex-col gap-3 border-b border-slate-100 p-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative w-full max-w-sm">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input className={`${inputClass} pl-9`} placeholder="Search products…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            <DownloadLinks label="Price list (no quantities)" stock={0} />
+            <DownloadLinks label="Stock list (with quantities)" stock={1} />
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -372,6 +376,18 @@ function ReviewsModal({ product, onClose, onChange }) {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+// Download the product list as PDF or Excel: stock=0 without quantities, stock=1 with quantities in stock
+function DownloadLinks({ label, stock }) {
+  const link = 'inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold hover:bg-slate-50'
+  return (
+    <div className="flex items-center gap-2">
+      <span className="flex items-center gap-1 text-slate-600"><Download size={14} /> {label}</span>
+      <a href={`/api/products/export?stock=${stock}&format=pdf`} className={`${link} text-red-600`}><FileText size={13} /> PDF</a>
+      <a href={`/api/products/export?stock=${stock}&format=xlsx`} className={`${link} text-emerald-700`}><FileSpreadsheet size={13} /> Excel</a>
     </div>
   )
 }

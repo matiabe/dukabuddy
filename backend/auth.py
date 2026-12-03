@@ -50,6 +50,7 @@ STAFF_ALLOWED = [
     ("POST", r"/api/products/\d+/restock"),
     ("DELETE", r"/api/products/\d+"),  # owner and staff can remove a product from the list ...
     ("GET", r"/api/products/removed"),
+    ("GET", r"/api/products/export"),  # price list / stock list downloads (no buying prices)
     ("POST", r"/api/products/\d+/restore"),  # ... and put it back
     # product reviews: everyone can rate (reviews.py limits deleting to your own unless owner)
     ("GET", r"/api/products/\d+/reviews"),

@@ -472,6 +472,44 @@ def api_download():
                      download_name=f"{rep['filename']}.{fmt}")
 
 
+@bp.get("/api/products/export")
+def api_product_list():
+    """Products page downloads (owner and staff): ?stock=0 price list without quantities, ?stock=1 stock list
+    with quantities in stock. format=pdf|xlsx. Removed products are left out; buying prices are never included."""
+    fmt = request.args.get("format", "pdf")
+    if fmt not in MIME:
+        return jsonify(error="Unknown file format."), 400
+    with_stock = request.args.get("stock") == "1"
+    db = get_db()
+    prods = db.execute("SELECT name, category, selling_price, quantity, reorder_level FROM products WHERE active"
+                       " ORDER BY category, name").fetchall()
+    now = datetime.now()
+    if with_stock:
+        title, sheet = "Stock List", "Stock list"
+        status = lambda p: "Out of stock" if p["quantity"] == 0 else "Low stock" if p["quantity"] <= p["reorder_level"] else "OK"
+        columns = [col("Product", width=2.4), col("Category"), col("Selling price", "money"),
+                   col("In stock", "int", 0.7), col("Stock value", "money"), col("Status", width=0.8)]
+        rows = [(p["name"], p["category"], p["selling_price"], p["quantity"], p["quantity"] * p["selling_price"],
+                 status(p)) for p in prods]
+        kpis = [("Products", f"{len(prods):,}"), ("Units in stock", f"{sum(p['quantity'] for p in prods):,}"),
+                ("Stock value (selling price)", ksh(sum(p["quantity"] * p["selling_price"] for p in prods))),
+                ("Out of stock", str(sum(1 for p in prods if p["quantity"] == 0)))]
+    else:
+        title, sheet = "Product Price List", "Price list"
+        columns = [col("Product", width=2.6), col("Category"), col("Selling price", "money")]
+        rows = [(p["name"], p["category"], p["selling_price"]) for p in prods]
+        kpis = [("Products", f"{len(prods):,}"), ("Categories", str(len({p["category"] for p in prods})))]
+    rep = {
+        "kind": "products", "title": title, "period": f"as at {now.strftime('%d %b %Y, %H:%M')}",
+        "shop": get_settings(db)["shop_name"], "generated": now.strftime("%d %b %Y, %H:%M"),
+        "filename": f"NyamsComm_{title.replace(' ', '_')}_{now.strftime('%Y-%m-%d')}",
+        "groups": [{"name": title, "kpis": kpis,
+                    "sections": [section(title, columns, rows, note="No products yet.", sheet=sheet)]}],
+    }
+    return send_file(io.BytesIO(render(rep, fmt)), mimetype=MIME[fmt], as_attachment=True,
+                     download_name=f"{rep['filename']}.{fmt}")
+
+
 @bp.post("/api/reports/monthly/send")
 def api_send_monthly():
     data = request.get_json(silent=True) or {}
