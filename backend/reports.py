@@ -496,8 +496,9 @@ def api_product_list():
                 ("Out of stock", str(sum(1 for p in prods if p["quantity"] == 0)))]
     else:
         title, sheet = "Product Price List", "Price list"
-        columns = [col("Product", width=2.6), col("Category"), col("Selling price", "money")]
-        rows = [(p["name"], p["category"], p["selling_price"]) for p in prods]
+        # Quantity is left blank on purpose (to fill in by hand, e.g. for a stock count)
+        columns = [col("Product", width=2.6), col("Category"), col("Selling price", "money"), col("Quantity", "int", 0.8)]
+        rows = [(p["name"], p["category"], p["selling_price"], None) for p in prods]
         kpis = [("Products", f"{len(prods):,}"), ("Categories", str(len({p["category"] for p in prods})))]
     rep = {
         "kind": "products", "title": title, "period": f"as at {now.strftime('%d %b %Y, %H:%M')}",
