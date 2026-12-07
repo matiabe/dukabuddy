@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react'
 import { Download, FileSpreadsheet, Upload } from 'lucide-react'
-import { api, ksh } from '../api.js'
+import { api, ksh, qty } from '../api.js'
 import { Alert, Button, Card } from './ui.jsx'
 
 const FIELD_LABELS = {
-  category: 'Category', selling_price: 'Selling', quantity: 'Stock', reorder_level: 'Reorder at',
+  category: 'Category', selling_price: 'Selling', quantity: 'Stock', reorder_level: 'Reorder at', unit: 'Sold per',
 }
-const fmt = (field, v) => (field.endsWith('price') ? ksh(v) : v)
+const fmt = (field, v, p) => (field.endsWith('price') ? ksh(v) : field === 'quantity' ? qty(v, p) : v)
 
 // Upload an Excel/CSV product list: preview first, then confirm to save.
 export default function ImportProducts({ onDone }) {
@@ -55,8 +55,9 @@ export default function ImportProducts({ onDone }) {
         <div>
           <h2 className="flex items-center gap-2 font-semibold text-slate-800"><FileSpreadsheet size={18} /> Import products from Excel</h2>
           <p className="mt-1 max-w-2xl text-sm text-slate-500">
-            First row = headings: <b>Product name, Category, Selling price, Quantity, Reorder level</b> (category and reorder
-            level are optional; a Brand column is added to the name). Products that already exist (same name) get their
+            First row = headings: <b>Product name, Category, Selling price, Quantity, Reorder level, Sold per</b> (category,
+            reorder level and sold per are optional; a Brand column is added to the name). Sold per is <b>piece</b> or{' '}
+            <b>metre</b>; metre products (wire, gas pipe) can have half metres like 150.5. Products that already exist (same name) get their
             price, category, reorder level and stock quantity updated from the file.
           </p>
         </div>
@@ -95,9 +96,9 @@ export default function ImportProducts({ onDone }) {
               {preview.created.map((p) => (
                 <tr key={p.row}>
                   <Td>{p.name}</Td><Td>{p.category}</Td><Td>
-                    Sells at {ksh(p.selling_price)}
+                    Sells at {ksh(p.selling_price)}{p.unit === 'metre' ? ' / m' : ''}
                   </Td>
-                  <Td>{p.quantity} in stock, reorder at {p.reorder_level}</Td>
+                  <Td>{qty(p.quantity, p)} in stock, reorder at {qty(p.reorder_level, p)}</Td>
                 </tr>
               ))}
             </Section>
@@ -109,7 +110,7 @@ export default function ImportProducts({ onDone }) {
                   <Td>{p.name}</Td>
                   <Td>
                     {Object.entries(p.changes).map(([f, c]) => (
-                      <span key={f} className="mr-3 whitespace-nowrap">{FIELD_LABELS[f]}: {fmt(f, c.from)} → <b>{fmt(f, c.to)}</b></span>
+                      <span key={f} className="mr-3 whitespace-nowrap">{FIELD_LABELS[f]}: {fmt(f, c.from, p)} → <b>{fmt(f, c.to, p)}</b></span>
                     ))}
                   </Td>
                 </tr>

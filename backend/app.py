@@ -530,7 +530,10 @@ def import_products():
     commit = request.args.get("commit") == "1"
     if commit and not items:
         return jsonify(error="No valid products to import."), 400
-    created, updated, unchanged = product_import.apply(get_db(), items, commit)
+    created, updated, unchanged, rejected = product_import.apply(get_db(), items, commit)
+    errors = sorted(errors + rejected, key=lambda e: e["row"])
+    if commit and not (created or updated) and rejected:
+        return jsonify(error="No valid products to import."), 400
     return jsonify(committed=commit, columns=columns, created=created, updated=updated,
                    unchanged=unchanged, errors=errors)
 
