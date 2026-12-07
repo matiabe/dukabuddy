@@ -8,8 +8,10 @@ The buying price column is optional (a sheet can carry selling prices only). Whe
 price, an existing product keeps the buying price it already has and a new product is saved with a
 buying price of 0, to be filled in later on the Products page.
 
-Existing products (same name, case-insensitive) are updated: category, prices and reorder level are
-overwritten and the quantity is set to the file's quantity (the file is treated as a stock count).
+Existing products (same name, case-insensitive) are updated: the selling price and quantity are set from
+the file (the file is treated as a stock count). Category, reorder level and buying price are updated only
+when the file has them: a missing column or an empty cell keeps the product's current value. New products
+without them get category "General" and the default reorder level.
 
 An optional "Sold per" (or "Unit" / "Per") column says how a product is sold: piece or metre. Products sold
 per metre (wire, gas pipe) can have half-metre quantities like 150.5. Without the column an existing
@@ -196,10 +198,10 @@ def parse(filename, data):
         seen[key] = line
         items.append({
             "row": line, "name": name,
-            "category": str(cell(row, "category") or "").strip() or "General",
+            "category": str(cell(row, "category") or "").strip() or None,  # None = keep / default
             "buying_price": buying, "selling_price": selling, "quantity": int(qty) if qty.is_integer() else qty,
             "unit": unit,  # None = not in the file: keep the product's unit (new products: piece)
-            "reorder_level": int(reorder) if reorder is not None else DEFAULT_REORDER_LEVEL,
+            "reorder_level": int(reorder) if reorder is not None else None,  # None = keep / default
         })
     return columns, items, errors
 
@@ -220,7 +222,12 @@ def apply(db, items, commit):
     fields = ("category", "selling_price", "quantity", "reorder_level", "unit")  # buying price is saved but not shown
     for it in items:
         old = existing.get(it["name"].lower())
-        it = {**it, "unit": it["unit"] or (old["unit"] if old else "piece")}
+        # Not in the file (column missing or cell empty): keep the product's value, or a default for a new one
+        it = {**it,
+              "unit": it["unit"] or (old["unit"] if old else "piece"),
+              "category": it["category"] or (old["category"] if old else "General"),
+              "reorder_level": it["reorder_level"] if it["reorder_level"] is not None
+              else (old["reorder_level"] if old else DEFAULT_REORDER_LEVEL)}
         if it["unit"] != "metre" and not float(it["quantity"]).is_integer():
             rejected.append({"row": it["row"], "name": it["name"],
                              "error": f"Half quantity ({it['quantity']}) but this product is sold per piece. "
