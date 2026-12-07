@@ -92,7 +92,8 @@ export default function Sales({ navigate }) {
   const subtotal = round2(cart.reduce((n, l) => n + qtyOf(l) * priceOf(l), 0))
   const marked = round2(cart.reduce((n, l) => n + qtyOf(l) * l.product.selling_price, 0))
   const priceEdits = round2(marked - subtotal) // > 0: sold below the marked prices
-  const items = cart.reduce((n, l) => n + qtyOf(l), 0)
+  // metre products (wire, gas pipe) count as 1 item per line, however many metres
+  const items = cart.reduce((n, l) => n + (perMetre(l.product) ? (qtyOf(l) > 0 ? 1 : 0) : qtyOf(l)), 0)
   const badLine = cart.some((l) => qtyOf(l) <= 0 || l.price === '')
   const customer = customers.find((c) => String(c.id) === String(customerId))
   const maxRedeem = customer ? Math.min(customer.points, Math.floor(subtotal)) : 0

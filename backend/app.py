@@ -675,6 +675,12 @@ class SaleError(Exception):
         self.status = status
 
 
+def items_count(products, wanted):
+    """Items on a receipt: pieces are counted one by one; a product sold per metre counts as 1 item
+    however many metres were cut (20 m of wire is 1 item, not 20)."""
+    return sum(1 if products[pid]["unit"] == "metre" else qty for pid, qty in wanted.items())
+
+
 def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amount_paid=None, credit=None):
     """Create one receipt with many line items. All-or-nothing: any problem rolls everything back.
 
@@ -769,7 +775,7 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
             "INSERT INTO transactions (customer_id, subtotal, discount, total, items_count, payment_method,"
             " amount_paid, change_given, points_earned, points_redeemed, price_cut, price_edits)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (customer_id, subtotal, discount, total, sum(wanted.values()), payment_method, paid, max(paid - total, 0),
+            (customer_id, subtotal, discount, total, items_count(products, wanted), payment_method, paid, max(paid - total, 0),
              earned, redeem, price_cut, price_edits),
         ).lastrowid
         reduction = discount + price_cut
@@ -986,7 +992,8 @@ def remove_transaction(tid):
             "INSERT INTO removed_sales (transaction_id, receipt_no, total, payment_method, items, customer_name,"
             " served_by, sold_at, reason, removed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (tid, tx["receipt_no"], tx["total"], tx["payment_method"],
-             ", ".join(f"{i['quantity']}x {i['product_name']}" for i in tx["items"]),
+             ", ".join(f"{i['quantity']} m {i['product_name']}" if i["unit"] == "metre"
+                       else f"{i['quantity']}x {i['product_name']}" for i in tx["items"]),
              tx["customer_name"], tx["served_by"], tx["created_at"], reason, auth.current_user()["name"]))
         db.commit()
     except Exception:
