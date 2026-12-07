@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { PackagePlus, Pencil, Printer, Sparkles, Undo2, X } from 'lucide-react'
-import { api, when } from '../api.js'
+import { api, perMetre, qty, when } from '../api.js'
 import { Alert, Button, Card, Field, inputClass, PageHeader, StockBadge } from '../components/ui.jsx'
 
 export default function LowStock({ navigate }) {
@@ -17,13 +17,13 @@ export default function LowStock({ navigate }) {
   useEffect(load, [])
 
   const restock = async (p) => {
-    const qty = window.prompt(`How many units of "${p.name}" did you buy?`, p.suggested_order)
+    const qty = window.prompt(`How many ${perMetre(p) ? "metres" : "units"} of "${p.name}" did you buy?`, p.suggested_order)
     if (!qty) return
     setError('')
     setSuccess('')
     try {
       const updated = await api.restock(p.id, qty)
-      setSuccess(`Restocked ${p.name}: now ${updated.quantity} in stock.`)
+      setSuccess(`Restocked ${p.name}: now ${qty(updated.quantity, updated)} in stock.`)
       load()
     } catch (err) {
       setError(err.message)
@@ -98,18 +98,18 @@ export default function LowStock({ navigate }) {
                 <StockBadge product={p} />
               </div>
               <div className="mt-4 flex items-end justify-between text-sm">
-                <span><span className="text-2xl font-bold text-slate-900">{p.quantity}</span> <span className="text-slate-500">left</span></span>
-                <span className="text-slate-500">Reorder at {p.reorder_level}</span>
+                <span><span className="text-2xl font-bold text-slate-900">{p.quantity}</span> <span className="text-slate-500">{perMetre(p) ? "m " : ""}left</span></span>
+                <span className="text-slate-500">Reorder at {qty(p.reorder_level, p)}</span>
               </div>
               <div className="mt-2 h-2 rounded-full bg-slate-100">
                 <div className={`h-2 rounded-full ${p.quantity === 0 ? 'bg-red-500' : 'bg-amber-500'}`} style={{ width: `${pct}%` }} />
               </div>
               <dl className="mt-4 grid grid-cols-2 gap-y-1 text-xs">
-                <dt className="text-slate-500">Sold (7 days)</dt><dd className="text-right font-medium">{p.units_sold_7d} units</dd>
+                <dt className="text-slate-500">Sold (7 days)</dt><dd className="text-right font-medium">{perMetre(p) ? `${p.units_sold_7d} m` : `${p.units_sold_7d} units`}</dd>
                 <dt className="text-slate-500">Last sold</dt><dd className="text-right font-medium">{when(p.last_sold_at)}</dd>
                 <dt className="text-slate-500">Last restocked</dt><dd className="text-right font-medium">{when(p.last_restocked_at)}</dd>
                 <dt className="text-slate-500">Suggested order</dt>
-                <dd className="text-right font-semibold text-emerald-700">{p.suggested_order} units</dd>
+                <dd className="text-right font-semibold text-emerald-700">{perMetre(p) ? `${p.suggested_order} m` : `${p.suggested_order} units`}</dd>
               </dl>
               <Button className="mt-4 w-full" onClick={() => restock(p)}>
                 <PackagePlus size={16} /> Mark as restocked

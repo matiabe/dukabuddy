@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Gift, Plus, Search, X } from 'lucide-react'
-import { api, ksh, when } from '../api.js'
+import { api, itemText, ksh, units, when } from '../api.js'
 import { useAuth } from '../auth.jsx'
 import { Alert, Button, Card, Field, PageHeader, StatusBadge, TierBadge, inputClass } from '../components/ui.jsx'
 
@@ -239,7 +239,7 @@ function CustomerDetail({ id, onBack }) {
               {data.favourites.map((f) => (
                 <li key={f.id} className="flex justify-between text-sm">
                   <span className="text-slate-700">{f.name}</span>
-                  <span className="text-slate-500">{f.units} units · {f.times_bought}×</span>
+                  <span className="text-slate-500">{units(f.units, f)} · {f.times_bought}×</span>
                 </li>
               ))}
             </ul>
@@ -296,7 +296,7 @@ function CustomerDetail({ id, onBack }) {
                 <tr key={s.id}>
                   <td className="whitespace-nowrap px-5 py-3 text-slate-500">{when(s.created_at)}</td>
                   <td className="whitespace-nowrap px-5 py-3 font-mono text-xs">{s.receipt_no}</td>
-                  <td className="px-5 py-3 text-slate-800">{s.items.map((i) => `${i.quantity}× ${i.product_name}`).join(', ')}</td>
+                  <td className="px-5 py-3 text-slate-800">{s.items.map(itemText).join(', ')}</td>
                   <td className="px-5 py-3 text-right text-slate-500">{s.discount ? ksh(s.discount) : '—'}</td>
                   <td className="px-5 py-3 text-right font-semibold">{ksh(s.total)}</td>
                   <td className="px-5 py-3 text-right text-emerald-700">+{s.points_earned}</td>

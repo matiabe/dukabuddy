@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Plus, Search, Trash2 } from 'lucide-react'
-import { api, isoDate, ksh, when } from '../api.js'
+import { api, isoDate, itemText, ksh, units, when } from '../api.js'
 import ReceiptModal from '../components/Receipt.jsx'
 import { useAuth } from '../auth.jsx'
 import { Alert, Button, Card, Field, PageHeader, inputClass } from '../components/ui.jsx'
@@ -133,7 +133,7 @@ export default function SalesHistory({ navigate }) {
                 {data.top_products.map((p, i) => (
                   <li key={p.name} className="flex justify-between gap-2 text-sm">
                     <span className="truncate text-slate-700">{i + 1}. {p.name}</span>
-                    <span className="whitespace-nowrap text-slate-500">{p.units} units</span>
+                    <span className="whitespace-nowrap text-slate-500">{units(p.units, p)}</span>
                   </li>
                 ))}
               </ul>
@@ -166,7 +166,7 @@ export default function SalesHistory({ navigate }) {
                       <td className="whitespace-nowrap px-5 py-3 font-mono text-xs font-semibold text-slate-700">{t.receipt_no}</td>
                       <td className="whitespace-nowrap px-5 py-3 text-slate-500">{when(t.created_at)}</td>
                       <td className="max-w-64 px-5 py-3">
-                        <p className="truncate text-slate-800">{t.items.map((i) => `${i.quantity}× ${i.product_name}`).join(', ')}</p>
+                        <p className="truncate text-slate-800">{t.items.map(itemText).join(', ')}</p>
                         <p className="text-xs text-slate-400">{t.items_count} item(s)</p>
                       </td>
                       <td className="px-5 py-3 text-slate-500">
@@ -253,7 +253,7 @@ function RemoveSale({ tx, onCancel, onDone }) {
       <form onSubmit={submit} onClick={(e) => e.stopPropagation()} className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-6 shadow-xl">
         <h2 className="text-lg font-semibold text-slate-900">Remove sale {tx.receipt_no}?</h2>
         <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-          <p>{tx.items.map((i) => `${i.quantity}× ${i.product_name}`).join(', ')}</p>
+          <p>{tx.items.map(itemText).join(', ')}</p>
           <p className="mt-1 font-semibold">{ksh(tx.total)} · {tx.payment_method} · {when(tx.created_at)}</p>
         </div>
         <ul className="list-disc space-y-1 pl-5 text-xs text-slate-500">

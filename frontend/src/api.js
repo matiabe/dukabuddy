@@ -38,6 +38,7 @@ export const api = {
   overview: (from, to) => request(`/overview?from=${from}&to=${to}`),
   products: () => request('/products'),
   addProduct: (p) => request('/products', { method: 'POST', body: p }),
+  updateUnit: (id, unit) => request(`/products/${id}/unit`, { method: 'PUT', body: { unit } }),
   updatePrice: (id, selling_price) =>
     request(`/products/${id}/price`, { method: 'PUT', body: { selling_price } }),
   removeProduct: (id) => request(`/products/${id}`, { method: 'DELETE' }),
@@ -118,3 +119,14 @@ export const isoDate = (offsetDays = 0) => {
 
 export const ksh = (n) =>
   `KSh ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
+
+// Products sold by length (wire, gas pipe): unit 'metre'. Everything else is counted in pieces.
+export const perMetre = (p) => p?.unit === 'metre'
+// "12 m" for metre products, plain "12" otherwise
+export const qty = (n, p) => (perMetre(p) ? `${n} m` : `${n}`)
+// " / m" after a price for metre products
+export const per = (p) => (perMetre(p) ? ' / m' : '')
+// "12 m" for metre products, "12 units" otherwise
+export const units = (n, p) => (perMetre(p) ? `${n} m` : `${n} units`)
+// Sale line as text: "5 m GAS PIPE PER METER" or "2× PHONE CHARGER"
+export const itemText = (i) => `${perMetre(i) ? `${i.quantity} m` : `${i.quantity}×`} ${i.product_name}`

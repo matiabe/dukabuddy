@@ -160,7 +160,11 @@ SCHEMA = [
     "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS credit_amount DOUBLE PRECISION NOT NULL DEFAULT 0",
     "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS debt_id INTEGER",
     "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS paid_now_method TEXT",
+    # how a product is sold: 'piece' (counted) or 'metre' (wire, gas pipe...). Price and stock are per unit.
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS unit TEXT NOT NULL DEFAULT 'piece'",
 ]
+
+UNITS = ("piece", "metre")
 
 
 def init_db():
@@ -409,8 +413,11 @@ def add_product():
         buying = float(data.get("buying_price") or 0) or product_import.cost_from_selling(selling)
         qty = int(data["quantity"])
         reorder = int(data["reorder_level"])
+        unit = str(data.get("unit") or "piece")
     except (KeyError, TypeError, ValueError):
         return jsonify(error="Please fill in all fields with valid numbers."), 400
+    if unit not in UNITS:
+        return jsonify(error="Sold per must be piece or metre."), 400
     if not name:
         return jsonify(error="Product name is required."), 400
     if min(buying, selling, qty, reorder) < 0:
@@ -419,9 +426,9 @@ def add_product():
     db = get_db()
     try:
         cur = db.execute(
-            "INSERT INTO products (name, category, buying_price, selling_price, quantity, reorder_level)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (name, category, buying, selling, qty, reorder),
+            "INSERT INTO products (name, category, buying_price, selling_price, quantity, reorder_level, unit)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (name, category, buying, selling, qty, reorder, unit),
         )
         db.commit()
     except IntegrityError:
@@ -441,6 +448,20 @@ def update_product_price(pid):
         return jsonify(error="Enter a valid selling price."), 400
     db = get_db()
     if db.execute("UPDATE products SET selling_price = ? WHERE id = ? AND active", (selling, pid)).rowcount == 0:
+        return jsonify(error="Product not found."), 404
+    db.commit()
+    return jsonify(fetch_product(db, pid))
+
+
+@app.put("/api/products/<int:pid>/unit")
+def update_product_unit(pid):
+    """Owner only: sell a product per piece or per metre. The price and stock figures stay as they are
+    (they are read as per metre / metres in stock once the unit is metre)."""
+    unit = str((request.get_json(silent=True) or {}).get("unit") or "")
+    if unit not in UNITS:
+        return jsonify(error="Sold per must be piece or metre."), 400
+    db = get_db()
+    if db.execute("UPDATE products SET unit = ? WHERE id = ? AND active", (unit, pid)).rowcount == 0:
         return jsonify(error="Product not found."), 404
     db.commit()
     return jsonify(fetch_product(db, pid))
@@ -863,12 +884,12 @@ def transaction_dicts(db, rows):
     placeholders = ",".join("?" * len(ids))
     items = {}
     for s in db.execute(
-        "SELECT s.*, p.name AS product_name FROM sales s JOIN products p ON p.id = s.product_id"
+        "SELECT s.*, p.name AS product_name, p.unit FROM sales s JOIN products p ON p.id = s.product_id"
         f" WHERE s.transaction_id IN ({placeholders}) ORDER BY s.id", ids
     ).fetchall():
         items.setdefault(s["transaction_id"], []).append(
             {k: s[k] for k in ("id", "product_id", "product_name", "quantity", "unit_price", "list_price",
-                              "discount", "total")}
+                              "discount", "total", "unit")}
         )
     out = []
     for r in rows:
@@ -1031,7 +1052,7 @@ def list_transactions():
         + " GROUP BY t.payment_method ORDER BY revenue DESC", params
     ).fetchall()
     top = db.execute(
-        "SELECT p.name, SUM(s.quantity) AS units, SUM(s.total) AS revenue FROM sales s"
+        "SELECT p.name, p.unit, SUM(s.quantity) AS units, SUM(s.total) AS revenue FROM sales s"
         " JOIN products p ON p.id = s.product_id WHERE" + in_filtered + " GROUP BY p.id ORDER BY units DESC LIMIT 5",
         params,
     ).fetchall()
@@ -1143,7 +1164,7 @@ def customer_detail(cid):
     if customer is None:
         return jsonify(error="Customer not found."), 404
     favourites = db.execute(
-        "SELECT p.id, p.name, p.category, COUNT(*) AS times_bought, SUM(s.quantity) AS units, SUM(s.total) AS spent"
+        "SELECT p.id, p.name, p.category, p.unit, COUNT(*) AS times_bought, SUM(s.quantity) AS units, SUM(s.total) AS spent"
         " FROM sales s JOIN products p ON p.id = s.product_id WHERE s.customer_id = ?"
         " GROUP BY p.id ORDER BY units DESC, spent DESC LIMIT 5", (cid,)).fetchall()
     categories = db.execute(
@@ -1207,7 +1228,7 @@ def dashboard():
         " FROM transactions"
     ).fetchone()
     top = db.execute(
-        "SELECT p.id, p.name, SUM(s.quantity) AS units_sold, COUNT(DISTINCT s.transaction_id) AS sales_count, SUM(s.total) AS revenue"
+        "SELECT p.id, p.name, p.unit, SUM(s.quantity) AS units_sold, COUNT(DISTINCT s.transaction_id) AS sales_count, SUM(s.total) AS revenue"
         " FROM sales s JOIN products p ON p.id = s.product_id GROUP BY p.id ORDER BY units_sold DESC LIMIT 5"
     ).fetchall()
     low = low_stock_products(db)
@@ -1266,11 +1287,11 @@ def overview():
         f" LEFT JOIN users u ON u.id = t.user_id WHERE left(t.created_at, 10) BETWEEN ? AND ?"
         " GROUP BY u.name ORDER BY amount DESC", (start, end)).fetchall()
     sold = db.execute(
-        "SELECT p.id, p.name, p.category, SUM(s.quantity) AS quantity, SUM(s.total) AS amount, p.quantity AS stock_left"
+        "SELECT p.id, p.name, p.category, p.unit, SUM(s.quantity) AS quantity, SUM(s.total) AS amount, p.quantity AS stock_left"
         " FROM sales s JOIN products p ON p.id = s.product_id WHERE left(s.created_at, 10) BETWEEN ? AND ?"
         " GROUP BY p.id ORDER BY amount DESC, p.name", (start, end)).fetchall()
     stock = db.execute(
-        "SELECT id, name, category, quantity, selling_price, quantity * selling_price AS value,"
+        "SELECT id, name, category, unit, quantity, selling_price, quantity * selling_price AS value,"
         " quantity <= reorder_level AS low FROM products WHERE active ORDER BY name").fetchall()
     st = db.execute(
         "SELECT COUNT(*) AS products, COALESCE(SUM(quantity), 0) AS units,"
@@ -1299,7 +1320,7 @@ def _period_sales(db, since_sql, until_sql=None):
 def gather_shop_data(db):
     """Everything the assistant may need, as plain Python data (no buying prices / profit: those are hidden)."""
     products = [dict(r) for r in db.execute(
-        "SELECT p.id, p.name, p.category, p.quantity, p.reorder_level, p.selling_price,"
+        "SELECT p.id, p.name, p.category, p.unit, p.quantity, p.reorder_level, p.selling_price,"
         " COALESCE(s7.qty, 0) AS sold_7d, COALESCE(s30.qty, 0) AS sold_30d, COALESCE(s30.rev, 0) AS revenue_30d,"
         " COALESCE(sa.qty, 0) AS sold_all, sa.last_sold"
         " FROM products p"
@@ -1331,7 +1352,7 @@ def gather_shop_data(db):
     ).fetchall()]
     recent = [dict(r) for r in db.execute(
         "SELECT t.id, t.created_at, t.total, t.items_count, t.payment_method, c.name AS customer, u.name AS served_by,"
-        " (SELECT STRING_AGG(s.quantity || 'x ' || p.name, ', ') FROM sales s JOIN products p ON p.id = s.product_id"
+        " (SELECT STRING_AGG(CASE WHEN p.unit = 'metre' THEN s.quantity || ' m ' ELSE s.quantity || 'x ' END || p.name, ', ') FROM sales s JOIN products p ON p.id = s.product_id"
         "  WHERE s.transaction_id = t.id) AS items"
         " FROM transactions t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.user_id"
         " ORDER BY t.created_at DESC LIMIT 25").fetchall()]
@@ -1361,11 +1382,12 @@ def shop_data_text(d):
             f" - customer: {r['customer'] or 'walk-in'} - served by: {r['served_by'] or 'unknown'}"
             for r in d["recent"]] or ["- none"]
     out += ["", "## Products",
-            "name | category | in_stock | reorder_level | selling_price_KSh | sold_7d | sold_30d | revenue_30d_KSh"
-            " | sold_all_time | last_sold | status"]
+            "Products sold per metre (wire, gas pipe) have prices per metre and all their quantities in metres.",
+            "name | sold_per | category | in_stock | reorder_level | selling_price_KSh | sold_7d | sold_30d"
+            " | revenue_30d_KSh | sold_all_time | last_sold | status"]
     for p in d["products"]:
         status = "OUT OF STOCK" if p["quantity"] == 0 else "LOW" if p["quantity"] <= p["reorder_level"] else "ok"
-        out.append(f"{p['name']} | {p['category']} | {p['quantity']} | {p['reorder_level']} | {p['selling_price']:,.0f}"
+        out.append(f"{p['name']} | {p['unit']} | {p['category']} | {p['quantity']} | {p['reorder_level']} | {p['selling_price']:,.0f}"
                    f" | {p['sold_7d']} | {p['sold_30d']} | {p['revenue_30d']:,.0f} | {p['sold_all']}"
                    f" | {p['last_sold'] or 'never'} | {status}")
     out += ["", "## Loyalty customers",
@@ -1478,11 +1500,17 @@ def _match_products(question, products):
     return [p for h, p in scored if h == best][:8], best == len(q)  # exact: every word of the question matched
 
 
+def _q(n, p):
+    """12 -> '12 m' for products sold per metre."""
+    return f"{n:,} m" if p.get("unit") == "metre" else f"{n:,}"
+
+
 def _product_line(p):
-    status = "out of stock" if p["quantity"] == 0 else f"{p['quantity']} in stock" + (
+    status = "out of stock" if p["quantity"] == 0 else f"{_q(p['quantity'], p)} in stock" + (
         " (low)" if p["quantity"] <= p["reorder_level"] else "")
-    return (f"- **{p['name']}**: {status}, selling at {_ksh(p['selling_price'])}. "
-            f"Sold {p['sold_7d']} in the last 7 days, {p['sold_30d']} in the last 30 days.")
+    per = " per metre" if p.get("unit") == "metre" else ""
+    return (f"- **{p['name']}**: {status}, selling at {_ksh(p['selling_price'])}{per}. "
+            f"Sold {_q(p['sold_7d'], p)} in the last 7 days, {_q(p['sold_30d'], p)} in the last 30 days.")
 
 
 def _restock_answer(products):
@@ -1492,7 +1520,8 @@ def _restock_answer(products):
     lines = [f"**{len(low)} products need restocking:**"]
     for p in sorted(low, key=lambda p: p["quantity"] / max(p["reorder_level"], 1))[:25]:
         order = max(max(p["reorder_level"] * 2, p["sold_7d"] * 2) - p["quantity"], 1)
-        lines.append(f"- **{p['name']}**: {p['quantity']} left (reorder at {p['reorder_level']}). Order about **{order}**.")
+        lines.append(f"- **{p['name']}**: {_q(p['quantity'], p)} left (reorder at {_q(p['reorder_level'], p)})."
+                     f" Order about **{_q(order, p)}**.")
     if len(low) > 25:
         lines.append(f"- …and {len(low) - 25} more (see the Restocking page).")
     return "\n".join(lines)
@@ -1555,7 +1584,7 @@ def rule_based_answer(data, question):
             return "Every product in stock has sold at least once in the last 30 days."
         return (f"**{len(idle)} products in stock have not sold in the last 30 days.** "
                 "These hold the most money (stock × selling price):\n" + "\n".join(
-                    f"- **{p['name']}**: {p['quantity']} in stock, {_ksh(p['quantity'] * p['selling_price'])}"
+                    f"- **{p['name']}**: {_q(p['quantity'], p)} in stock, {_ksh(p['quantity'] * p['selling_price'])}"
                     for p in idle[:10]))
 
     if has("fast", "fastest", "best", "top", "popular", "most", "selling", "seller", "sellers", "moving"):
@@ -1566,7 +1595,7 @@ def rule_based_answer(data, question):
         if not top:
             return f"No products have sold in the {label}."
         return f"**Best sellers, {label} (units sold):**\n" + "\n".join(
-            f"- **{p['name']}**: {p[key]} sold" + (f", {_ksh(p['revenue_30d'])} revenue" if not week else "")
+            f"- **{p['name']}**: {_q(p[key], p)} sold" + (f", {_ksh(p['revenue_30d'])} revenue" if not week else "")
             for p in top)
 
     if has("value", "worth", "total stock", "how many products", "inventory"):

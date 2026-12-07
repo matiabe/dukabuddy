@@ -201,7 +201,7 @@ def new_product_check(db, settings=None):
             rec, detail = "Not yet", f"Selling {rate:.1f}/day - about {cover:.0f} days of stock left."
         qty = max(round(rate * 14) - d["quantity"], d["reorder_level"] * 2 - d["quantity"], 1) if rec == "Restock" else 0
         out.append({
-            "id": d["id"], "name": d["name"], "category": d["category"], "quantity": d["quantity"],
+            "id": d["id"], "name": d["name"], "category": d["category"], "unit": d["unit"], "quantity": d["quantity"],
             "reorder_level": d["reorder_level"], "days_in_store": d["days_in_store"], "units_sold": sold,
             "daily_rate": round(rate, 2), "days_of_cover": round(cover, 1) if cover else None,
             "recommendation": rec, "detail": detail, "suggested_qty": qty,
@@ -234,7 +234,7 @@ def create_po(db, product, qty, status, source, reason):
 
 
 PO_QUERY = """
-    SELECT o.*, p.name AS product_name, p.quantity AS current_stock, p.reorder_level,
+    SELECT o.*, p.name AS product_name, p.unit, p.quantity AS current_stock, p.reorder_level,
            o.quantity * o.unit_cost AS total_cost
     FROM purchase_orders o JOIN products p ON p.id = o.product_id
 """

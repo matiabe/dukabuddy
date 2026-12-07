@@ -1,5 +1,5 @@
 import { Check, Printer, X } from 'lucide-react'
-import { ksh } from '../api.js'
+import { ksh, per, qty } from '../api.js'
 import { useAuth } from '../auth.jsx'
 import { Alert, Button } from './ui.jsx'
 
@@ -27,9 +27,9 @@ export default function ReceiptModal({ tx, onClose, children, draft = false, onR
               <p>{it.product_name}</p>
               <div className="flex justify-between text-xs text-slate-600">
                 <span>
-                  {it.quantity} × {ksh(it.unit_price)}
+                  {qty(it.quantity, it)} × {ksh(it.unit_price)}{per(it)}
                   {it.list_price != null && it.list_price !== it.unit_price && (
-                    <span className="text-slate-400"> (marked {ksh(it.list_price)})</span>
+                    <span className="text-slate-400"> (marked {ksh(it.list_price)}{per(it)})</span>
                   )}
                 </span>
                 <span>{ksh(it.quantity * it.unit_price)}</span>

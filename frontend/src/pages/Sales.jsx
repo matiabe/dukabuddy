@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Gift, Minus, Plus, Receipt, RotateCcw, Search, ShoppingCart, Trash2 } from 'lucide-react'
-import { api, isoDate, ksh } from '../api.js'
+import { api, isoDate, ksh, per, perMetre, qty } from '../api.js'
 import { useAuth } from '../auth.jsx'
 import ReceiptModal from '../components/Receipt.jsx'
 import { Alert, Button, Card, Field, PageHeader, TierBadge, inputClass } from '../components/ui.jsx'
@@ -58,7 +58,7 @@ export default function Sales({ navigate }) {
 
   const add = (p) => {
     setError('')
-    if (inCart(p.id) >= p.quantity) return setError(`Only ${p.quantity} of ${p.name} in stock.`)
+    if (inCart(p.id) >= p.quantity) return setError(`Only ${qty(p.quantity, p)} of ${p.name} in stock.`)
     setCart((c) =>
       c.some((l) => l.product.id === p.id)
         ? c.map((l) => (l.product.id === p.id ? { ...l, qty: qtyOf(l) + 1 } : l))
@@ -73,14 +73,14 @@ export default function Sales({ navigate }) {
     if (value === '') return updateLine(l.product.id, { qty: '' })
     const n = Math.floor(Number(value))
     if (!Number.isFinite(n) || n < 0) return
-    if (n > l.product.quantity) setError(`Only ${l.product.quantity} of ${l.product.name} in stock.`)
+    if (n > l.product.quantity) setError(`Only ${qty(l.product.quantity, l.product)} of ${l.product.name} in stock.`)
     updateLine(l.product.id, { qty: Math.min(n, l.product.quantity) })
   }
   const stepQty = (l, delta) => {
     setError('')
     const n = qtyOf(l) + delta
     if (n <= 0) return remove(l.product.id)
-    if (n > l.product.quantity) return setError(`Only ${l.product.quantity} of ${l.product.name} in stock.`)
+    if (n > l.product.quantity) return setError(`Only ${qty(l.product.quantity, l.product)} of ${l.product.name} in stock.`)
     updateLine(l.product.id, { qty: n })
   }
   const typePrice = (l, value) => {
@@ -142,7 +142,7 @@ export default function Sales({ navigate }) {
       created_at: new Date().toLocaleString('en-KE'),
       items: cart.map((l) => ({
         product_id: l.product.id, product_name: l.product.name, quantity: qtyOf(l), unit_price: priceOf(l),
-        list_price: l.product.selling_price,
+        list_price: l.product.selling_price, unit: l.product.unit,
       })),
       subtotal, discount, points_redeemed: discount, total: toPay, price_cut: priceCut, price_edits: priceEdits,
       payment_method: method,
@@ -211,7 +211,7 @@ export default function Sales({ navigate }) {
       {warnings.length > 0 && (
         <div className="mb-4">
           <Alert>
-            Low stock after this sale: {warnings.map((p) => `${p.name} (${p.quantity} left)`).join(', ')}.{' '}
+            Low stock after this sale: {warnings.map((p) => `${p.name} (${qty(p.quantity, p)} left)`).join(', ')}.{' '}
             <button className="font-semibold underline" onClick={() => navigate('lowstock')}>Restock</button>
           </Alert>
         </div>
@@ -239,13 +239,13 @@ export default function Sales({ navigate }) {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-slate-800">{p.name}</p>
                     <p className={`text-xs ${p.low_stock ? 'text-amber-600' : 'text-slate-400'}`}>
-                      {left <= 0 ? 'Out of stock' : `${left} in stock`}
+                      {left <= 0 ? 'Out of stock' : `${qty(left, p)} in stock`}
                     </p>
                   </div>
                   <div className="ml-2 flex items-center gap-2">
-                    <span className="whitespace-nowrap text-sm font-semibold">{ksh(p.selling_price)}</span>
+                    <span className="whitespace-nowrap text-sm font-semibold">{ksh(p.selling_price)}{per(p)}</span>
                     {inCart(p.id) > 0 && (
-                      <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-bold text-white">{inCart(p.id)}</span>
+                      <span className="whitespace-nowrap rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-bold text-white">{qty(inCart(p.id), p)}</span>
                     )}
                   </div>
                 </button>
@@ -278,9 +278,10 @@ export default function Sales({ navigate }) {
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     <div className="flex items-center rounded-lg border border-slate-200">
                       <button className="p-1.5 hover:bg-slate-50" onClick={() => stepQty(l, -1)} aria-label="Decrease"><Minus size={14} /></button>
-                      <input className="w-10 text-center text-sm outline-none" inputMode="numeric" aria-label="Quantity"
+                      <input className="w-10 text-center text-sm outline-none" inputMode="numeric" aria-label={perMetre(p) ? 'Metres' : 'Quantity'}
                         value={l.qty} onChange={(e) => typeQty(l, e.target.value)}
                         onBlur={() => qtyOf(l) <= 0 && updateLine(p.id, { qty: 1 })} />
+                      {perMetre(p) && <span className="pr-1 text-xs font-medium text-slate-500">m</span>}
                       <button className="p-1.5 hover:bg-slate-50" onClick={() => stepQty(l, 1)} aria-label="Increase"><Plus size={14} /></button>
                     </div>
                     <span className="text-xs text-slate-400">×</span>
@@ -290,12 +291,12 @@ export default function Sales({ navigate }) {
                         className="w-20 bg-transparent px-1 py-1 text-right text-sm outline-none"
                         value={l.price} onChange={(e) => typePrice(l, e.target.value)}
                         onBlur={() => l.price === '' && updateLine(p.id, { price: p.selling_price })} />
-                      <span className="text-xs text-slate-400">each</span>
+                      <span className="text-xs text-slate-400">{perMetre(p) ? 'per m' : 'each'}</span>
                     </label>
                     {edited && (
                       <button className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800" title="Back to the marked price"
                         onClick={() => updateLine(p.id, { price: p.selling_price })}>
-                        <RotateCcw size={12} /> marked {ksh(p.selling_price)}
+                        <RotateCcw size={12} /> marked {ksh(p.selling_price)}{per(p)}
                       </button>
                     )}
                   </div>

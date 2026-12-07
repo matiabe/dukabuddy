@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Boxes, PackageX, RefreshCw, Search, ShoppingBag, Wallet } from 'lucide-react'
-import { api, isoDate, ksh } from '../api.js'
+import { api, isoDate, ksh, per, qty } from '../api.js'
 import { useAuth } from '../auth.jsx'
 import { Alert, Button, Card, Field, PageHeader, inputClass } from '../components/ui.jsx'
 
@@ -130,9 +130,9 @@ export default function Overview({ navigate }) {
                         <tr key={r.id}>
                           <td className="px-5 py-2.5">
                             <p className="font-medium text-slate-800">{r.name}</p>
-                            <p className="text-xs text-slate-400">{r.category} · {r.stock_left} left</p>
+                            <p className="text-xs text-slate-400">{r.category} · {qty(r.stock_left, r)} left</p>
                           </td>
-                          <td className="px-3 py-2.5 text-right">{r.quantity}</td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right">{qty(r.quantity, r)}</td>
                           <td className="px-5 py-2.5 text-right font-semibold">{ksh(r.amount)}</td>
                         </tr>
                       ))}
@@ -182,10 +182,10 @@ export default function Overview({ navigate }) {
                     <tr key={p.id}>
                       <td className="px-5 py-2.5">
                         <p className="font-medium text-slate-800">{p.name}</p>
-                        <p className="text-xs text-slate-400">{p.category}<span className="sm:hidden"> · {ksh(p.selling_price)} each</span></p>
+                        <p className="text-xs text-slate-400">{p.category}<span className="sm:hidden"> · {ksh(p.selling_price)}{per(p) || ' each'}</span></p>
                       </td>
-                      <td className={`px-3 py-2.5 text-right font-medium ${p.quantity === 0 ? 'text-red-600' : p.low ? 'text-amber-600' : ''}`}>{p.quantity}</td>
-                      <td className="hidden px-3 py-2.5 text-right text-slate-600 sm:table-cell">{ksh(p.selling_price)}</td>
+                      <td className={`whitespace-nowrap px-3 py-2.5 text-right font-medium ${p.quantity === 0 ? 'text-red-600' : p.low ? 'text-amber-600' : ''}`}>{qty(p.quantity, p)}</td>
+                      <td className="hidden whitespace-nowrap px-3 py-2.5 text-right text-slate-600 sm:table-cell">{ksh(p.selling_price)}{per(p)}</td>
                       <td className="px-5 py-2.5 text-right font-semibold">{ksh(p.value)}</td>
                     </tr>
                   ))}

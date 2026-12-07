@@ -28,6 +28,14 @@ FMT = "%Y-%m-%d %H:%M:%S"
 
 
 # ---------------------------------------------------------------- data
+class Metres(int):
+    """A quantity of a product sold per metre: shown as '12 m' in PDFs and Excel."""
+
+
+def m(v, p):
+    return Metres(v) if p["unit"] == "metre" and isinstance(v, int) else v
+
+
 def col(name, kind="text", width=1.0):
     return {"name": name, "kind": kind, "width": width}
 
@@ -59,7 +67,7 @@ def sales_sections(db, start, end):
         "SELECT payment_method, COUNT(*) AS n, SUM(total) AS revenue FROM transactions"
         " WHERE created_at >= ? AND created_at < ? GROUP BY payment_method ORDER BY revenue DESC", (a, b)).fetchall()
     receipts = db.execute(
-        "SELECT t.*, c.name AS customer, (SELECT string_agg(s.quantity || 'x ' || p.name, '; ' ORDER BY s.id) FROM sales s"
+        "SELECT t.*, c.name AS customer, (SELECT string_agg(CASE WHEN p.unit = 'metre' THEN s.quantity || ' m ' ELSE s.quantity || 'x ' END || p.name, '; ' ORDER BY s.id) FROM sales s"
         " JOIN products p ON p.id = s.product_id WHERE s.transaction_id = t.id) AS items"
         " FROM transactions t LEFT JOIN customers c ON c.id = t.customer_id"
         " WHERE t.created_at >= ? AND t.created_at < ? ORDER BY t.created_at LIMIT 1000", (a, b)).fetchall()
@@ -83,7 +91,7 @@ def inventory_sections(db, start, end):
     retail = sum(p["quantity"] * p["selling_price"] for p in prods)
     low = [p for p in prods if p["quantity"] <= p["reorder_level"]]
     restocks = db.execute(
-        "SELECT r.*, p.name FROM restocks r JOIN products p ON p.id = r.product_id"
+        "SELECT r.*, p.name, p.unit FROM restocks r JOIN products p ON p.id = r.product_id"
         " WHERE r.created_at >= ? AND r.created_at < ? ORDER BY r.created_at", (a, b)).fetchall()
     kpis = [("Products", str(len(prods))), ("Stock value (selling price)", ksh(retail)),
             ("Units in stock", f"{sum(p['quantity'] for p in prods):,}"), ("Low-stock items", str(len(low))),
@@ -93,14 +101,14 @@ def inventory_sections(db, start, end):
         section("Current stock (as at report date)",
                 [col("Product", width=2), col("Category"), col("In stock", "int", 0.7), col("Reorder at", "int", 0.7),
                  col("Selling price", "money"), col("Stock value", "money"), col("Status", width=0.8)],
-                [(p["name"], p["category"], p["quantity"], p["reorder_level"], p["selling_price"],
+                [(p["name"], p["category"], m(p["quantity"], p), m(p["reorder_level"], p), p["selling_price"],
                   p["quantity"] * p["selling_price"], status(p)) for p in prods], sheet="Current stock"),
         section("Low-stock items", [col("Product", width=2), col("In stock", "int"), col("Reorder at", "int"),
                                     col("Selling price", "money")],
-                [(p["name"], p["quantity"], p["reorder_level"], p["selling_price"]) for p in low],
+                [(p["name"], m(p["quantity"], p), m(p["reorder_level"], p), p["selling_price"]) for p in low],
                 note=None if low else "No products are at or below their reorder level."),
         section("Restocks received in period", [col("Date"), col("Product", width=2), col("Quantity", "int")],
-                [(r["created_at"][:16], r["name"], r["quantity"]) for r in restocks],
+                [(r["created_at"][:16], r["name"], m(r["quantity"], r)) for r in restocks],
                 sheet="Restocks received"),
     ]
 
@@ -110,7 +118,7 @@ def performance_sections(db, start, end):
     items = perf["products"]
     kpis = [(c, str(n)) for c, n in perf["summary"].items() if n] + [
         ("Dead stock value", ksh(perf["dead_stock_value"])), ("Slow stock value", ksh(perf["slow_stock_value"]))]
-    rank_rows = [(d["rank"], d["name"], d["classification"], d["units"], d["revenue"], d["quantity"], d["days_of_cover"] if d["days_of_cover"] is not None else "-",
+    rank_rows = [(d["rank"], d["name"], d["classification"], m(d["units"], d), d["revenue"], m(d["quantity"], d), d["days_of_cover"] if d["days_of_cover"] is not None else "-",
                   d["days_since_sale"] if d["days_since_sale"] is not None else "never") for d in items]
     attention = [d for d in items if d["classification"] in ("Dead stock", "Slow mover")]
     return kpis, [
@@ -121,7 +129,7 @@ def performance_sections(db, start, end):
         section("Needs attention - slow movers & dead stock",
                 [col("Product", width=2), col("Class"), col("In stock", "int"), col("Stock value", "money"),
                  col("Insight", width=3)],
-                [(d["name"], d["classification"], d["quantity"], d["stock_value"], d["insight"]) for d in attention],
+                [(d["name"], d["classification"], m(d["quantity"], d), d["stock_value"], d["insight"]) for d in attention],
                 note=None if attention else "Every product is selling at a healthy rate.", sheet="Slow and dead stock"),
     ]
 
@@ -154,10 +162,10 @@ def customer_sections(db, start, end):
 def restock_sections(db, start, end):
     a, b = start.strftime(FMT), end.strftime(FMT)
     pos = db.execute(
-        "SELECT o.*, p.name FROM purchase_orders o JOIN products p ON p.id = o.product_id"
+        "SELECT o.*, p.name, p.unit FROM purchase_orders o JOIN products p ON p.id = o.product_id"
         " WHERE o.created_at >= ? AND o.created_at < ? ORDER BY o.created_at", (a, b)).fetchall()
     open_pos = db.execute(
-        "SELECT o.*, p.name FROM purchase_orders o JOIN products p ON p.id = o.product_id"
+        "SELECT o.*, p.name, p.unit FROM purchase_orders o JOIN products p ON p.id = o.product_id"
         " WHERE o.status IN ('pending_review', 'ordered') ORDER BY o.created_at").fetchall()
     label = {"pending_review": "Needs review", "ordered": "Ordered", "received": "Received", "cancelled": "Cancelled"}
     kpis = [("Orders in period", str(len(pos))),
@@ -165,7 +173,7 @@ def restock_sections(db, start, end):
             ("Open orders now", str(len(open_pos)))]
     cols = [col("Order", width=0.7), col("Created", width=1.1), col("Product", width=2), col("Quantity", "int", 0.7),
             col("Status", width=0.9), col("Source", width=0.6), col("Reason", width=2.4)]
-    row = lambda p: (f"PO-{p['id']:04d}", p["created_at"][:16], p["name"], p["quantity"],
+    row = lambda p: (f"PO-{p['id']:04d}", p["created_at"][:16], p["name"], m(p["quantity"], p),
                      label[p["status"]], p["source"], p["reason"] or "")
     _, inv = inventory_sections(db, start, end)
     return kpis, [section("Purchase orders created in period", cols, [row(p) for p in pos], sheet="Purchase orders"),
@@ -208,6 +216,8 @@ def fmt_cell(v, kind):
         return ksh(v)
     if kind == "pct" and isinstance(v, (int, float)):
         return f"{v:.1f}%"
+    if isinstance(v, Metres):
+        return f"{v:,} m"
     if kind == "int" and isinstance(v, (int, float)):
         return f"{v:,.0f}"
     return str(v)
@@ -356,11 +366,13 @@ def render_xlsx(rep):
                 cell.alignment = Alignment(horizontal="right" if c["kind"] in ("money", "int", "pct") else "left")
             for ri, row in enumerate(sec["rows"], 5):
                 for ci, (v, c) in enumerate(zip(row, sec["columns"]), 1):
-                    cell = sh.cell(ri, ci, v)
+                    cell = sh.cell(ri, ci, int(v) if isinstance(v, Metres) else v)
                     if c["kind"] == "money" and isinstance(v, (int, float)):
                         cell.number_format = '"KSh "#,##0'
                     elif c["kind"] == "pct" and isinstance(v, (int, float)):
                         cell.value, cell.number_format = v / 100, "0.0%"
+                    elif isinstance(v, Metres):
+                        cell.number_format = '#,##0" m"'
                     elif c["kind"] == "int":
                         cell.number_format = "#,##0"
             if not sec["rows"]:
@@ -402,7 +414,7 @@ def send_monthly_report(db, month):
         f"<p>Here is how the shop performed in <b>{rep['period']}</b>. The full report is attached as PDF and Excel.</p>"
         + email_table([], [(k, v) for k, v in sales_kpis.items()])
         + "<h3 style='font-size:15px'>Best-performing products</h3>"
-        + email_table(["#", "Product", "Units", "Revenue"], [(i + 1, d["name"], d["units"], ksh(d["revenue"]))
+        + email_table(["#", "Product", "Units", "Revenue"], [(i + 1, d["name"], fmt_cell(m(d["units"], d), "int"), ksh(d["revenue"]))
                                                            for i, d in enumerate(top)])
         + (f"<h3 style='font-size:15px'>Not selling</h3><p>{len(dead)} product(s) are dead stock, tying up "
            f"<b>{ksh(perf['dead_stock_value'])}</b>: {', '.join(d['name'] for d in dead)}.</p>" if dead else ""))
@@ -481,24 +493,26 @@ def api_product_list():
         return jsonify(error="Unknown file format."), 400
     with_stock = request.args.get("stock") == "1"
     db = get_db()
-    prods = db.execute("SELECT name, category, selling_price, quantity, reorder_level FROM products WHERE active"
+    prods = db.execute("SELECT name, category, selling_price, quantity, reorder_level, unit FROM products WHERE active"
                        " ORDER BY category, name").fetchall()
     now = datetime.now()
+    per = lambda p: "metre" if p["unit"] == "metre" else "piece"
     if with_stock:
         title, sheet = "Stock List", "Stock list"
         status = lambda p: "Out of stock" if p["quantity"] == 0 else "Low stock" if p["quantity"] <= p["reorder_level"] else "OK"
-        columns = [col("Product", width=2.4), col("Category"), col("Selling price", "money"),
+        columns = [col("Product", width=2.4), col("Category"), col("Selling price", "money"), col("Per", width=0.5),
                    col("In stock", "int", 0.7), col("Stock value", "money"), col("Status", width=0.8)]
-        rows = [(p["name"], p["category"], p["selling_price"], p["quantity"], p["quantity"] * p["selling_price"],
-                 status(p)) for p in prods]
+        rows = [(p["name"], p["category"], p["selling_price"], per(p), p["quantity"],
+                 p["quantity"] * p["selling_price"], status(p)) for p in prods]
         kpis = [("Products", f"{len(prods):,}"), ("Units in stock", f"{sum(p['quantity'] for p in prods):,}"),
                 ("Stock value (selling price)", ksh(sum(p["quantity"] * p["selling_price"] for p in prods))),
                 ("Out of stock", str(sum(1 for p in prods if p["quantity"] == 0)))]
     else:
         title, sheet = "Product Price List", "Price list"
         # Quantity is left blank on purpose (to fill in by hand, e.g. for a stock count)
-        columns = [col("Product", width=2.6), col("Category"), col("Selling price", "money"), col("Quantity", "int", 0.8)]
-        rows = [(p["name"], p["category"], p["selling_price"], None) for p in prods]
+        columns = [col("Product", width=2.6), col("Category"), col("Selling price", "money"), col("Per", width=0.5),
+                   col("Quantity", "int", 0.8)]
+        rows = [(p["name"], p["category"], p["selling_price"], per(p), None) for p in prods]
         kpis = [("Products", f"{len(prods):,}"), ("Categories", str(len({p["category"] for p in prods})))]
     rep = {
         "kind": "products", "title": title, "period": f"as at {now.strftime('%d %b %Y, %H:%M')}",

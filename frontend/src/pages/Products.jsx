@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Archive, Download, FileSpreadsheet, FileText, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react'
-import { api, ksh, when } from '../api.js'
+import { api, ksh, per, perMetre, qty, when } from '../api.js'
 import { Alert, Button, Card, Field, PageHeader, StarRating, StockBadge, inputClass } from '../components/ui.jsx'
 import ImportProducts from '../components/ImportProducts.jsx'
 import { useAuth } from '../auth.jsx'
 
-const EMPTY = { name: '', category: '', selling_price: '', quantity: '', reorder_level: '' }
+const EMPTY = { name: '', category: '', selling_price: '', quantity: '', reorder_level: '', unit: 'piece' }
 
 export default function Products() {
   const { isOwner } = useAuth()
@@ -44,11 +44,11 @@ export default function Products() {
   }
 
   const restock = async (p) => {
-    const qty = window.prompt(`How many units of "${p.name}" did you buy?`, p.suggested_order || '')
-    if (!qty) return
+    const n = window.prompt(`How many ${perMetre(p) ? 'metres' : 'units'} of "${p.name}" did you buy?`, p.suggested_order || '')
+    if (!n) return
     try {
-      await api.restock(p.id, qty)
-      setSuccess(`Restocked ${p.name} with ${qty} units.`)
+      await api.restock(p.id, n)
+      setSuccess(`Restocked ${p.name} with ${perMetre(p) ? `${n} m` : `${n} units`}.`)
       load()
     } catch (err) {
       setError(err.message)
@@ -56,7 +56,7 @@ export default function Products() {
   }
 
   const editPrice = async (p) => {
-    const input = window.prompt(`New selling price for "${p.name}" (KSh):`, p.selling_price)
+    const input = window.prompt(`New selling price for "${p.name}" (KSh${perMetre(p) ? ' per metre' : ''}):`, p.selling_price)
     if (input === null || input.trim() === '') return
     const price = Number(input.replace(/,/g, ''))
     if (!Number.isFinite(price) || price < 0) return setError('Enter a valid selling price.')
@@ -66,6 +66,21 @@ export default function Products() {
     try {
       await api.updatePrice(p.id, price)
       setSuccess(`${p.name}: price changed from ${ksh(p.selling_price)} to ${ksh(price)}.`)
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const toggleUnit = async (p) => {
+    const unit = perMetre(p) ? 'piece' : 'metre'
+    setError('')
+    setSuccess('')
+    try {
+      await api.updateUnit(p.id, unit)
+      setSuccess(unit === 'metre'
+        ? `${p.name} is now sold per metre: ${ksh(p.selling_price)} / m, ${p.quantity} m in stock.`
+        : `${p.name} is now sold per piece.`)
       load()
     } catch (err) {
       setError(err.message)
@@ -166,8 +181,8 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
                     <tr key={p.id}>
                       <td className="px-5 py-2.5 font-medium text-slate-800">{p.name}</td>
                       <td className="px-5 py-2.5 text-slate-500">{p.category}</td>
-                      <td className="whitespace-nowrap px-5 py-2.5 text-right">{ksh(p.selling_price)}</td>
-                      <td className="px-5 py-2.5 text-right">{p.quantity}</td>
+                      <td className="whitespace-nowrap px-5 py-2.5 text-right">{ksh(p.selling_price)}{per(p)}</td>
+                      <td className="px-5 py-2.5 text-right">{qty(p.quantity, p)}</td>
                       <td className="px-5 py-2.5 text-xs text-slate-500">{when(p.removed_at)}{p.removed_by ? ` by ${p.removed_by}` : ''}</td>
                       <td className="px-5 py-2.5 text-right">
                         <button onClick={() => restoreProduct(p)} className="inline-flex items-center gap-1 text-sm font-medium text-emerald-600 hover:underline">
@@ -196,10 +211,16 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
             <Field label="Category">
               <input className={inputClass} value={form.category} onChange={set('category')} placeholder="e.g. Phones" />
             </Field>
-            <Field label="Selling price (KSh)">
+            <Field label="Sold per">
+              <select className={inputClass} value={form.unit} onChange={set('unit')}>
+                <option value="piece">Piece (counted)</option>
+                <option value="metre">Metre (wire, gas pipe…)</option>
+              </select>
+            </Field>
+            <Field label={form.unit === 'metre' ? 'Selling price per metre (KSh)' : 'Selling price (KSh)'}>
               <input type="number" min="0" step="0.01" className={inputClass} value={form.selling_price} onChange={set('selling_price')} required />
             </Field>
-            <Field label="Quantity in stock">
+            <Field label={form.unit === 'metre' ? 'Metres in stock' : 'Quantity in stock'}>
               <input type="number" min="0" className={inputClass} value={form.quantity} onChange={set('quantity')} required />
             </Field>
             <Field label="Reorder level">
@@ -245,11 +266,11 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
                 <tr key={p.id} className={p.low_stock ? 'bg-amber-50/40' : ''}>
                   <td className="px-5 py-3 font-medium text-slate-800">{p.name}</td>
                   <td className="px-5 py-3 text-slate-500">{p.category}</td>
-                  <td className="px-5 py-3 text-right">{ksh(p.selling_price)}</td>
-                  <td className="px-5 py-3 text-right font-semibold">{p.quantity}</td>
-                  <td className="px-5 py-3 text-right text-slate-500">{p.reorder_level}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-right">{ksh(p.selling_price)}{per(p)}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-right font-semibold">{qty(p.quantity, p)}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-right text-slate-500">{qty(p.reorder_level, p)}</td>
                   <td className="px-5 py-3 text-right">{p.sales_count}</td>
-                  <td className="px-5 py-3 text-right">{p.units_sold}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-right">{qty(p.units_sold, p)}</td>
                   <td className="whitespace-nowrap px-5 py-3 text-slate-500">{when(p.last_sold_at)}</td>
                   <td className="whitespace-nowrap px-5 py-3">
                     <button onClick={() => setReviewing(p)} className="inline-flex items-center gap-1.5 rounded-lg px-1 py-0.5 hover:bg-slate-100"
@@ -263,7 +284,13 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
                   <td className="px-5 py-3"><StockBadge product={p} /></td>
                   <td className="whitespace-nowrap px-5 py-3 text-right">
                     {isOwner && (
-                      <button onClick={() => editPrice(p)} className="mr-3 text-sm font-medium text-slate-600 hover:underline">Edit price</button>
+                      <>
+                        <button onClick={() => editPrice(p)} className="mr-3 text-sm font-medium text-slate-600 hover:underline">Edit price</button>
+                        <button onClick={() => toggleUnit(p)} className="mr-3 text-sm font-medium text-slate-600 hover:underline"
+                          title={perMetre(p) ? 'Sell this product per piece instead' : 'Sell this product per metre (price is per metre, stock in metres)'}>
+                          {perMetre(p) ? 'Sell per piece' : 'Sell per metre'}
+                        </button>
+                      </>
                     )}
                     <button onClick={() => restock(p)} className="text-sm font-medium text-emerald-600 hover:underline">Restock</button>
                     <button onClick={() => removeProduct(p)} title={`Remove ${p.name}`} aria-label={`Remove ${p.name}`}

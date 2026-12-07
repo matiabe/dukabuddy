@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { TrendingDown, TrendingUp } from 'lucide-react'
-import { api, ksh, when } from '../api.js'
+import { api, ksh, qty, when } from '../api.js'
 import { Alert, Card, PageHeader } from '../components/ui.jsx'
 
 export const CLASS_STYLES = {
@@ -109,9 +109,9 @@ export default function Performance({ navigate }) {
                         <p className="text-xs text-slate-400">{p.category} · in store {p.days_in_store} days</p>
                       </td>
                       <td className="px-4 py-3"><ClassBadge value={p.classification} /></td>
-                      <td className="px-4 py-3 text-right">{p.units}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">{qty(p.units, p)}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-right font-semibold">{ksh(p.revenue)}</td>
-                      <td className="px-4 py-3 text-right">{p.quantity}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">{qty(p.quantity, p)}</td>
                       <td className="px-4 py-3 text-right text-slate-500">{p.days_of_cover ?? '—'}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-slate-500">{when(p.last_sold_at)}</td>
                       <td className="min-w-56 px-4 py-3 text-xs text-slate-500">{p.insight}</td>

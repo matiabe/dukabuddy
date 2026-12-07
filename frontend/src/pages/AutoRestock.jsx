@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Bot, CheckCircle2, PackageCheck, Play, SearchCheck, XCircle } from 'lucide-react'
-import { api, ksh, when } from '../api.js'
+import { api, ksh, perMetre, qty, units, when } from '../api.js'
 import { Alert, Button, Card, PageHeader } from '../components/ui.jsx'
 
 const STATUS = {
@@ -55,7 +55,7 @@ export default function AutoRestock({ navigate }) {
   const act = async (o, action) => {
     let body
     if (action === 'approve') {
-      const q = window.prompt(`Approve order for ${o.product_name}. Quantity to order:`, o.quantity)
+      const q = window.prompt(`Approve order for ${o.product_name}. ${perMetre(o) ? 'Metres' : 'Quantity'} to order:`, o.quantity)
       if (!q) return
       body = { quantity: q }
     }
@@ -68,7 +68,7 @@ export default function AutoRestock({ navigate }) {
   }
 
   const orderNew = async (p) => {
-    const q = window.prompt(`Order how many units of ${p.name}?`, p.suggested_qty || p.reorder_level)
+    const q = window.prompt(`Order how many ${perMetre(p) ? 'metres' : 'units'} of ${p.name}?`, p.suggested_qty || p.reorder_level)
     if (!q) return
     try {
       await api.createPO(p.id, q, 'New product - verified by owner')
@@ -152,16 +152,16 @@ export default function AutoRestock({ navigate }) {
                   <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${REC_STYLES[p.recommendation]}`}>{p.recommendation}</span>
                 </div>
                 <dl className="mt-3 grid grid-cols-2 gap-y-1 text-xs">
-                  <dt className="text-slate-500">In stock</dt><dd className="text-right font-medium">{p.quantity} (reorder at {p.reorder_level})</dd>
-                  <dt className="text-slate-500">Sold since added</dt><dd className="text-right font-medium">{p.units_sold} units</dd>
-                  <dt className="text-slate-500">Sales rate</dt><dd className="text-right font-medium">{p.daily_rate}/day</dd>
+                  <dt className="text-slate-500">In stock</dt><dd className="text-right font-medium">{qty(p.quantity, p)} (reorder at {qty(p.reorder_level, p)})</dd>
+                  <dt className="text-slate-500">Sold since added</dt><dd className="text-right font-medium">{units(p.units_sold, p)}</dd>
+                  <dt className="text-slate-500">Sales rate</dt><dd className="text-right font-medium">{perMetre(p) ? `${p.daily_rate} m` : p.daily_rate}/day</dd>
                   <dt className="text-slate-500">Stock lasts</dt><dd className="text-right font-medium">{p.days_of_cover ? `${p.days_of_cover} days` : '—'}</dd>
                 </dl>
                 <p className="mt-3 text-sm text-slate-600">{p.detail}</p>
                 {p.open_order ? (
-                  <p className="mt-3 text-xs font-medium text-violet-700">Open order: {p.open_order.quantity} units ({STATUS[p.open_order.status][0]})</p>
+                  <p className="mt-3 text-xs font-medium text-violet-700">Open order: {units(p.open_order.quantity, p)} ({STATUS[p.open_order.status][0]})</p>
                 ) : p.recommendation === 'Restock' ? (
-                  <Button className="mt-3 w-full" onClick={() => orderNew(p)}>Order {p.suggested_qty} units</Button>
+                  <Button className="mt-3 w-full" onClick={() => orderNew(p)}>Order {units(p.suggested_qty, p)}</Button>
                 ) : null}
               </div>
             ))}
@@ -199,9 +199,9 @@ export default function AutoRestock({ navigate }) {
                   <td className="whitespace-nowrap px-4 py-3 text-slate-500">{when(o.created_at)}</td>
                   <td className="px-4 py-3">
                     <p className="font-medium text-slate-800">{o.product_name}</p>
-                    <p className="text-xs text-slate-400">Now in stock: {o.current_stock} · reorder at {o.reorder_level}</p>
+                    <p className="text-xs text-slate-400">Now in stock: {qty(o.current_stock, o)} · reorder at {qty(o.reorder_level, o)}</p>
                   </td>
-                  <td className="px-4 py-3 text-right">{o.quantity}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right">{qty(o.quantity, o)}</td>
                   <td className="px-4 py-3"><span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS[o.status][1]}`}>{STATUS[o.status][0]}</span></td>
                   <td className="max-w-64 px-4 py-3 text-xs text-slate-500">{o.reason} <span className="text-slate-400">({o.source})</span></td>
                   <td className="whitespace-nowrap px-4 py-3 text-right">

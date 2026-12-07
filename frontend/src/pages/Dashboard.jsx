@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Banknote, Boxes, Package, Receipt, RefreshCw, TriangleAlert, Wallet } from 'lucide-react'
-import { api, ksh, when } from '../api.js'
+import { api, itemText, ksh, qty, units, when } from '../api.js'
 import { Alert, Button, Card, PageHeader, StatusBadge, StockBadge, TierBadge } from '../components/ui.jsx'
 
 export default function Dashboard({ navigate }) {
@@ -75,7 +75,7 @@ export default function Dashboard({ navigate }) {
                     <li key={p.id} className="flex items-center justify-between px-5 py-3">
                       <div>
                         <p className="text-sm font-medium text-slate-800">{p.name}</p>
-                        <p className="text-xs text-slate-400">{p.quantity} left · reorder at {p.reorder_level}</p>
+                        <p className="text-xs text-slate-400">{qty(p.quantity, p)} left · reorder at {qty(p.reorder_level, p)}</p>
                       </div>
                       <StockBadge product={p} />
                     </li>
@@ -98,7 +98,7 @@ export default function Dashboard({ navigate }) {
                   {data.recent_sales.map((s) => (
                     <li key={s.id} className="flex items-center justify-between px-5 py-3">
                       <div>
-                        <p className="max-w-64 truncate text-sm font-medium text-slate-800">{s.items.map((i) => `${i.quantity}× ${i.product_name}`).join(', ')}</p>
+                        <p className="max-w-64 truncate text-sm font-medium text-slate-800">{s.items.map(itemText).join(', ')}</p>
                         <p className="text-xs text-slate-400">{s.receipt_no} · {s.customer_name || 'Walk-in'} · {s.payment_method} · {when(s.created_at)}</p>
                       </div>
                       <span className="text-sm font-semibold text-slate-900">{ksh(s.total)}</span>
@@ -121,7 +121,7 @@ export default function Dashboard({ navigate }) {
                       <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-50 text-xs font-bold text-emerald-700">{i + 1}</span>
                       <span className="flex-1 text-sm font-medium text-slate-800">{t.name}</span>
                       <span className="text-xs text-slate-500">{t.sales_count} sales</span>
-                      <span className="w-20 text-right text-sm font-semibold">{t.units_sold} units</span>
+                      <span className="w-20 text-right text-sm font-semibold">{units(t.units_sold, t)}</span>
                       <span className="w-28 text-right text-sm text-slate-600">{ksh(t.revenue)}</span>
                     </li>
                   ))}
