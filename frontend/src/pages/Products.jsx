@@ -44,7 +44,7 @@ export default function Products() {
   }
 
   const restock = async (p) => {
-    const n = window.prompt(`How many ${perMetre(p) ? 'metres' : 'units'} of "${p.name}" did you buy?`, p.suggested_order || '')
+    const n = window.prompt(`How many ${perMetre(p) ? 'metres (half metres allowed, e.g. 2.5)' : 'units'} of "${p.name}" did you buy?`, p.suggested_order || '')
     if (!n) return
     try {
       await api.restock(p.id, n)
@@ -221,7 +221,7 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
               <input type="number" min="0" step="0.01" className={inputClass} value={form.selling_price} onChange={set('selling_price')} required />
             </Field>
             <Field label={form.unit === 'metre' ? 'Metres in stock' : 'Quantity in stock'}>
-              <input type="number" min="0" className={inputClass} value={form.quantity} onChange={set('quantity')} required />
+              <input type="number" min="0" step={form.unit === 'metre' ? '0.5' : '1'} className={inputClass} value={form.quantity} onChange={set('quantity')} required />
             </Field>
             <Field label="Reorder level">
               <input type="number" min="0" className={inputClass} value={form.reorder_level} onChange={set('reorder_level')} required />

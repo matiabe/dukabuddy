@@ -10,6 +10,7 @@ import os
 import re
 import urllib.parse
 from datetime import datetime
+from decimal import Decimal
 
 import pg8000.dbapi as pg
 from dotenv import load_dotenv
@@ -39,10 +40,18 @@ class DatabaseError(Exception):
     pass
 
 
+def _plain(v):
+    """NUMERIC values (quantities, which can be half metres) come back as int when whole, else float."""
+    if isinstance(v, Decimal):
+        return int(v) if v == v.to_integral_value() else float(v)
+    return v
+
+
 class Row(dict):
     """Dict row that also supports positional access like sqlite3.Row."""
 
     def __init__(self, columns, values):
+        values = [_plain(v) for v in values]
         super().__init__(zip(columns, values))
         self._values = values
 

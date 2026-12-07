@@ -12,6 +12,7 @@ from email.message import EmailMessage
 from flask import Blueprint, jsonify, request
 
 from db import connect, get_db
+from units import QuantityError, parse_qty
 
 log = logging.getLogger("dukabuddy.automation")
 bp = Blueprint("automation", __name__)
@@ -497,7 +498,7 @@ def api_create_po():
     db = get_db()
     data = request.get_json(silent=True) or {}
     try:
-        pid, qty = int(data["product_id"]), int(data["quantity"])
+        pid, qty = int(data["product_id"]), float(data["quantity"])
     except (KeyError, TypeError, ValueError):
         return jsonify(error="Choose a product and a valid quantity."), 400
     if qty <= 0:
@@ -505,6 +506,10 @@ def api_create_po():
     p = db.execute("SELECT * FROM products WHERE id = ? AND active", (pid,)).fetchone()
     if p is None:
         return jsonify(error="Product not found."), 404
+    try:
+        qty = parse_qty(qty, p["unit"])
+    except QuantityError as e:
+        return jsonify(error=str(e)), 400
     if open_order(db, pid):
         return jsonify(error=f"{p['name']} already has an open order."), 409
     po = create_po(db, p, qty, "ordered", "manual", data.get("reason") or "Created by owner")
@@ -533,10 +538,11 @@ def api_approve_po(po_id):
     def fn(db, po):
         qty = data.get("quantity")
         if qty not in (None, ""):
+            unit = db.execute("SELECT unit FROM products WHERE id = ?", (po["product_id"],)).fetchone()[0]
             try:
-                qty = int(qty)
-            except (TypeError, ValueError):
-                return "Enter a valid quantity."
+                qty = parse_qty(qty, unit)
+            except QuantityError as e:
+                return str(e)
             if qty <= 0:
                 return "Quantity must be greater than zero."
             db.execute("UPDATE purchase_orders SET quantity = ? WHERE id = ?", (qty, po["id"]))

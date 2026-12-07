@@ -31,7 +31,7 @@ export default function LowStock({ navigate }) {
   }
 
   const undo = async (r) => {
-    if (!window.confirm(`Undo this restock? ${r.quantity} units will be taken back off "${r.product_name}".`)) return
+    if (!window.confirm(`Undo this restock? ${perMetre(r) ? `${r.quantity} m` : `${r.quantity} units`} will be taken back off "${r.product_name}".`)) return
     setError('')
     setSuccess('')
     try {
@@ -139,7 +139,7 @@ export default function LowStock({ navigate }) {
                 <tr key={r.id}>
                   <td className="whitespace-nowrap px-5 py-3 text-slate-500">{when(r.created_at)}</td>
                   <td className="px-5 py-3 font-medium text-slate-800">{r.product_name}</td>
-                  <td className="px-5 py-3 text-right">{r.quantity}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-right">{qty(r.quantity, r)}</td>
                   <td className="whitespace-nowrap px-5 py-3 text-right">
                     <button onClick={() => setEditing(r)} title="Edit product or quantity"
                       className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50">
@@ -197,7 +197,7 @@ function EditRestockModal({ restock, onClose, onSaved }) {
           <div>
             <p className="font-semibold text-slate-900">Edit restock</p>
             <p className="text-xs text-slate-500">
-              Recorded {when(restock.created_at)}: {restock.quantity} × {restock.product_name}
+              Recorded {when(restock.created_at)}: {perMetre(restock) ? `${restock.quantity} m` : `${restock.quantity} ×`} {restock.product_name}
             </p>
           </div>
           <button onClick={onClose} disabled={saving} className="rounded-lg p-1 hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
@@ -206,11 +206,12 @@ function EditRestockModal({ restock, onClose, onSaved }) {
           <Field label="Product">
             <input className={`${inputClass} mb-2`} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products…" />
             <select className={inputClass} value={productId} onChange={(e) => setProductId(e.target.value)} required>
-              {shown.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.quantity} in stock)</option>)}
+              {shown.map((p) => <option key={p.id} value={p.id}>{p.name} ({qty(p.quantity, p)} in stock)</option>)}
             </select>
           </Field>
           <Field label="Quantity bought">
-            <input type="number" min="1" step="1" className={inputClass} value={quantity}
+            <input type="number" min="0.5" step={perMetre(products.find((p) => String(p.id) === productId)) ? '0.5' : '1'}
+              className={inputClass} value={quantity}
               onChange={(e) => setQuantity(e.target.value)} required />
           </Field>
           <p className="text-xs text-slate-500">

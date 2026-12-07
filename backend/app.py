@@ -13,6 +13,8 @@ import reviews
 import product_import
 import reports
 import sms
+import units
+from units import UNITS, QuantityError, parse_qty
 from db import LOCAL_NOW_FUNCTION, IntegrityError, close_db, connect, get_db
 
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-opus-5-5")
@@ -164,8 +166,6 @@ SCHEMA = [
     "ALTER TABLE products ADD COLUMN IF NOT EXISTS unit TEXT NOT NULL DEFAULT 'piece'",
 ]
 
-UNITS = ("piece", "metre")
-
 
 def init_db():
     db = connect()
@@ -191,6 +191,7 @@ def init_db():
             if db.execute("SELECT COUNT(*) FROM customers").fetchone()[0] == 0:
                 seed_customers(db)
         automation.init_automation(db)
+        units.migrate_quantities(db)  # after purchase_orders exists: quantities can be half metres
         if fresh and DEMO_DATA:
             seed_automation_demo(db)
         auth.init_auth(app, db)
@@ -411,13 +412,15 @@ def add_product():
         selling = float(data["selling_price"])
         # Buying price left blank or 0: work it out from the selling price (25% markup)
         buying = float(data.get("buying_price") or 0) or product_import.cost_from_selling(selling)
-        qty = int(data["quantity"])
         reorder = int(data["reorder_level"])
         unit = str(data.get("unit") or "piece")
+        if unit not in UNITS:
+            return jsonify(error="Sold per must be piece or metre."), 400
+        qty = parse_qty(data["quantity"], unit)
+    except QuantityError as e:
+        return jsonify(error=str(e)), 400
     except (KeyError, TypeError, ValueError):
         return jsonify(error="Please fill in all fields with valid numbers."), 400
-    if unit not in UNITS:
-        return jsonify(error="Sold per must be piece or metre."), 400
     if not name:
         return jsonify(error="Product name is required."), 400
     if min(buying, selling, qty, reorder) < 0:
@@ -543,16 +546,16 @@ def import_template():
 @app.post("/api/products/<int:pid>/restock")
 def restock_product(pid):
     data = request.get_json(silent=True) or {}
-    try:
-        qty = int(data["quantity"])
-    except (KeyError, TypeError, ValueError):
-        return jsonify(error="Enter a valid quantity."), 400
-    if qty <= 0:
-        return jsonify(error="Quantity must be greater than zero."), 400
     db = get_db()
     product = db.execute("SELECT * FROM products WHERE id = ? AND active", (pid,)).fetchone()
     if product is None:
         return jsonify(error="Product not found. It may have been removed."), 404
+    try:
+        qty = parse_qty(data.get("quantity"), product["unit"])
+    except QuantityError as e:
+        return jsonify(error=str(e)), 400
+    if qty <= 0:
+        return jsonify(error="Quantity must be greater than zero."), 400
     # Optional: actual cost paid per unit this time; defaults to the product's buying price
     try:
         unit_cost = float(data.get("unit_cost") or product["buying_price"])
@@ -570,7 +573,7 @@ def restock_product(pid):
 @app.get("/api/restocks")
 def list_restocks():
     rows = get_db().execute(
-        "SELECT r.*, p.name AS product_name FROM restocks r JOIN products p ON p.id = r.product_id"
+        "SELECT r.*, p.name AS product_name, p.unit FROM restocks r JOIN products p ON p.id = r.product_id"
         " ORDER BY r.id DESC LIMIT 100"
     ).fetchall()
     return jsonify([dict(r) for r in rows])
@@ -597,13 +600,18 @@ def edit_restock(rid):
         return jsonify(error="Restock not found. It may have been removed."), 404
     try:
         pid = int(data["product_id"] if data.get("product_id") is not None else old["product_id"])
-        qty = int(data["quantity"] if data.get("quantity") not in (None, "") else old["quantity"])
+        qty = float(data["quantity"] if data.get("quantity") not in (None, "") else old["quantity"])
     except (TypeError, ValueError):
         return jsonify(error="Enter a valid quantity."), 400
     if qty <= 0:
         return jsonify(error="Quantity must be greater than zero."), 400
     product = db.execute("SELECT * FROM products WHERE id = ? AND (active OR id = ?)",
                          (pid, old["product_id"])).fetchone()
+    if product is not None:
+        try:
+            qty = parse_qty(qty, product["unit"])
+        except QuantityError as e:
+            return jsonify(error=str(e)), 400
     if product is None:
         return jsonify(error="Product not found. It may have been removed."), 404
     # Same product: keep what was paid per unit. Different product: use that product's buying price.
@@ -698,7 +706,7 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
     requested = []
     for it in items:
         try:
-            pid, qty = int(it["product_id"]), int(it["quantity"])
+            pid, qty = int(it["product_id"]), float(it["quantity"])
             price = it.get("unit_price")
             price = None if price in (None, "") else round(float(price), 2)
         except (KeyError, TypeError, ValueError, AttributeError):
@@ -716,6 +724,10 @@ def checkout(db, items, customer_id=None, redeem=0, payment_method="Cash", amoun
             if p is None:
                 raise SaleError("Product not found. It may have been removed from the shop.", 404)
             products[pid] = p
+        try:
+            qty = parse_qty(qty, products[pid]["unit"])
+        except QuantityError as e:
+            raise SaleError(f"{products[pid]['name']}: {e}")
         price = products[pid]["selling_price"] if price is None else price
         wanted[pid] = wanted.get(pid, 0) + qty
         merged[(pid, price)] = merged.get((pid, price), 0) + qty

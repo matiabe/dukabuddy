@@ -61,8 +61,8 @@ export default function Sales({ navigate }) {
     if (inCart(p.id) >= p.quantity) return setError(`Only ${qty(p.quantity, p)} of ${p.name} in stock.`)
     setCart((c) =>
       c.some((l) => l.product.id === p.id)
-        ? c.map((l) => (l.product.id === p.id ? { ...l, qty: qtyOf(l) + 1 } : l))
-        : [...c, { product: p, qty: 1, price: p.selling_price }],
+        ? c.map((l) => (l.product.id === p.id ? { ...l, qty: Math.min(qtyOf(l) + 1, p.quantity) } : l))
+        : [...c, { product: p, qty: Math.min(1, p.quantity), price: p.selling_price }],
     )
   }
   const updateLine = (id, change) => setCart((c) => c.map((l) => (l.product.id === id ? { ...l, ...change } : l)))
@@ -71,6 +71,15 @@ export default function Sales({ navigate }) {
   const typeQty = (l, value) => {
     setError('')
     if (value === '') return updateLine(l.product.id, { qty: '' })
+    if (perMetre(l.product)) {
+      // metres: whole or half (2.5). Keep what is typed ("2.") until the box is left
+      if (!/^\d*\.?\d?$/.test(value)) return
+      if (Number(value) > l.product.quantity) {
+        setError(`Only ${qty(l.product.quantity, l.product)} of ${l.product.name} in stock.`)
+        return updateLine(l.product.id, { qty: l.product.quantity })
+      }
+      return updateLine(l.product.id, { qty: value })
+    }
     const n = Math.floor(Number(value))
     if (!Number.isFinite(n) || n < 0) return
     if (n > l.product.quantity) setError(`Only ${qty(l.product.quantity, l.product)} of ${l.product.name} in stock.`)
@@ -80,6 +89,10 @@ export default function Sales({ navigate }) {
     setError('')
     const n = qtyOf(l) + delta
     if (n <= 0) return remove(l.product.id)
+    // metres: going up past the last half metre in stock stops at the stock
+    if (perMetre(l.product) && delta > 0 && qtyOf(l) < l.product.quantity && n > l.product.quantity) {
+      return updateLine(l.product.id, { qty: l.product.quantity })
+    }
     if (n > l.product.quantity) return setError(`Only ${qty(l.product.quantity, l.product)} of ${l.product.name} in stock.`)
     updateLine(l.product.id, { qty: n })
   }
@@ -94,7 +107,8 @@ export default function Sales({ navigate }) {
   const priceEdits = round2(marked - subtotal) // > 0: sold below the marked prices
   // metre products (wire, gas pipe) count as 1 item per line, however many metres
   const items = cart.reduce((n, l) => n + (perMetre(l.product) ? (qtyOf(l) > 0 ? 1 : 0) : qtyOf(l)), 0)
-  const badLine = cart.some((l) => qtyOf(l) <= 0 || l.price === '')
+  const halfMetres = (n) => Number.isInteger(n * 2)
+  const badLine = cart.some((l) => qtyOf(l) <= 0 || l.price === '' || (perMetre(l.product) && !halfMetres(qtyOf(l))))
   const customer = customers.find((c) => String(c.id) === String(customerId))
   const maxRedeem = customer ? Math.min(customer.points, Math.floor(subtotal)) : 0
   const discount = customer ? Math.min(Number(redeem) || 0, maxRedeem) : 0
@@ -279,10 +293,17 @@ export default function Sales({ navigate }) {
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     <div className="flex items-center rounded-lg border border-slate-200">
                       <button className="p-1.5 hover:bg-slate-50" onClick={() => stepQty(l, -1)} aria-label="Decrease"><Minus size={14} /></button>
-                      <input className="w-10 text-center text-sm outline-none" inputMode="numeric" aria-label={perMetre(p) ? 'Metres' : 'Quantity'}
+                      <input className={`${perMetre(p) ? 'w-12' : 'w-10'} text-center text-sm outline-none`}
+                        inputMode={perMetre(p) ? 'decimal' : 'numeric'} aria-label={perMetre(p) ? 'Metres' : 'Quantity'}
                         value={l.qty} onChange={(e) => typeQty(l, e.target.value)}
-                        onBlur={() => qtyOf(l) <= 0 && updateLine(p.id, { qty: 1 })} />
+                        onBlur={() => qtyOf(l) <= 0 ? updateLine(p.id, { qty: Math.min(1, p.quantity) })
+                          // metres: round to the nearest half metre (2.3 -> 2.5)
+                          : perMetre(p) && updateLine(p.id, { qty: Math.min(Math.max(Math.round(qtyOf(l) * 2) / 2, 0.5), p.quantity) })} />
                       {perMetre(p) && <span className="pr-1 text-xs font-medium text-slate-500">m</span>}
+                      {perMetre(p) && (
+                        <button className="border-l border-slate-200 px-1.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                          onClick={() => stepQty(l, 0.5)} title="Add half a metre" aria-label="Add half a metre">+½</button>
+                      )}
                       <button className="p-1.5 hover:bg-slate-50" onClick={() => stepQty(l, 1)} aria-label="Increase"><Plus size={14} /></button>
                     </div>
                     <span className="text-xs text-slate-400">×</span>

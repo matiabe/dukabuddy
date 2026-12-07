@@ -28,12 +28,15 @@ FMT = "%Y-%m-%d %H:%M:%S"
 
 
 # ---------------------------------------------------------------- data
-class Metres(int):
-    """A quantity of a product sold per metre: shown as '12 m' in PDFs and Excel."""
+class Metres(float):
+    """A quantity of a product sold per metre (can be half metres): shown as '12 m' / '2.5 m'."""
+
+    def text(self):
+        return f"{int(self):,} m" if self.is_integer() else f"{float(self):,} m"
 
 
 def m(v, p):
-    return Metres(v) if p["unit"] == "metre" and isinstance(v, int) else v
+    return Metres(v) if p["unit"] == "metre" and isinstance(v, (int, float)) else v
 
 
 def col(name, kind="text", width=1.0):
@@ -217,7 +220,7 @@ def fmt_cell(v, kind):
     if kind == "pct" and isinstance(v, (int, float)):
         return f"{v:.1f}%"
     if isinstance(v, Metres):
-        return f"{v:,} m"
+        return v.text()
     if kind == "int" and isinstance(v, (int, float)):
         return f"{v:,.0f}"
     return str(v)
@@ -366,13 +369,13 @@ def render_xlsx(rep):
                 cell.alignment = Alignment(horizontal="right" if c["kind"] in ("money", "int", "pct") else "left")
             for ri, row in enumerate(sec["rows"], 5):
                 for ci, (v, c) in enumerate(zip(row, sec["columns"]), 1):
-                    cell = sh.cell(ri, ci, int(v) if isinstance(v, Metres) else v)
+                    cell = sh.cell(ri, ci, (int(v) if v.is_integer() else float(v)) if isinstance(v, Metres) else v)
                     if c["kind"] == "money" and isinstance(v, (int, float)):
                         cell.number_format = '"KSh "#,##0'
                     elif c["kind"] == "pct" and isinstance(v, (int, float)):
                         cell.value, cell.number_format = v / 100, "0.0%"
                     elif isinstance(v, Metres):
-                        cell.number_format = '#,##0" m"'
+                        cell.number_format = '#,##0" m"' if v.is_integer() else '#,##0.0" m"'
                     elif c["kind"] == "int":
                         cell.number_format = "#,##0"
             if not sec["rows"]:
