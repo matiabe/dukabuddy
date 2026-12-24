@@ -23,6 +23,8 @@ import re
 
 from openpyxl import Workbook, load_workbook
 
+from units import default_unit
+
 DEFAULT_REORDER_LEVEL = 3
 MAX_ROWS = 5000
 
@@ -87,21 +89,23 @@ def match_columns(header):
     return mapping
 
 
-def read_rows(filename, data):
+def read_sheets(filename, data):
+    """Rows of every sheet, the open (active) sheet first. A CSV file is one sheet."""
     name = (filename or "").lower()
     if name.endswith(".xlsx") or name.endswith(".xlsm"):
         try:
             wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         except Exception as e:  # corrupt / not really an Excel file
             raise ProductFileError("Could not open the Excel file. Save it as .xlsx and try again.") from e
-        ws = wb.active
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        # e.g. the Stock list download: a Summary sheet first, the products on the next sheet
+        sheets = [wb.active] + [ws for ws in wb.worksheets if ws is not wb.active]
+        rows = [[list(r) for r in ws.iter_rows(values_only=True)] for ws in sheets]
         wb.close()
         return rows
     if name.endswith(".csv"):
         text = data.decode("utf-8-sig", errors="replace")
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t") if text.strip() else csv.excel
-        return [list(r) for r in csv.reader(io.StringIO(text), dialect)]
+        return [[list(r) for r in csv.reader(io.StringIO(text), dialect)]]
     if name.endswith(".xls"):
         raise ProductFileError("Old .xls files aren't supported. In Excel use File > Save As > Excel Workbook (.xlsx).")
     raise ProductFileError("Upload an Excel (.xlsx) or CSV file.")
@@ -136,10 +140,18 @@ def _number(value):
 
 def parse(filename, data):
     """Returns (columns, items, errors). items: dicts ready to save; errors: per-row problems."""
-    rows = read_rows(filename, data)
-    if not rows:
+    sheets = [s for s in read_sheets(filename, data) if s]
+    if not sheets:
         raise ProductFileError("The file is empty.")
-    header_idx, mapping = find_header(rows)
+    # Use the first sheet that has product headings; if none has, report what the open sheet is missing
+    for rows in sheets:
+        try:
+            header_idx, mapping = find_header(rows)
+            break
+        except ProductFileError:
+            continue
+    else:
+        find_header(sheets[0])  # raises: says which columns the open sheet is missing
     header = rows[header_idx]
     columns = {LABELS[f]: str(header[i]).strip() for f, i in mapping.items()}
 
@@ -200,7 +212,7 @@ def parse(filename, data):
             "row": line, "name": name,
             "category": str(cell(row, "category") or "").strip() or None,  # None = keep / default
             "buying_price": buying, "selling_price": selling, "quantity": int(qty) if qty.is_integer() else qty,
-            "unit": unit,  # None = not in the file: keep the product's unit (new products: piece)
+            "unit": unit,  # None = not in the file: keep the product's unit (new products: units.default_unit)
             "reorder_level": int(reorder) if reorder is not None else None,  # None = keep / default
         })
     return columns, items, errors
@@ -224,7 +236,7 @@ def apply(db, items, commit):
         old = existing.get(it["name"].lower())
         # Not in the file (column missing or cell empty): keep the product's value, or a default for a new one
         it = {**it,
-              "unit": it["unit"] or (old["unit"] if old else "piece"),
+              "unit": it["unit"] or (old["unit"] if old else default_unit(it["name"])),
               "category": it["category"] or (old["category"] if old else "General"),
               "reorder_level": it["reorder_level"] if it["reorder_level"] is not None
               else (old["reorder_level"] if old else DEFAULT_REORDER_LEVEL)}

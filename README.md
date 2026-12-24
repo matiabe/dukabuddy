@@ -115,9 +115,13 @@ Everyone logs in with their own username and password. Sessions last 12 hours. A
 Open a record to log a payment, add more owed, or correct the amount (a reason is required). Every change is saved in the
 record's history with who made it and when. Only records with a balance of KSh 0 can be deleted.
 
-**Money sent to the boss:** a simple log that staff fill in themselves. Each time they send money to the boss they
+**Money to send to the boss:** the Overview, Dashboard and Money Sent pages show how much the whole shop still has to
+send: sales plus payments from debtors since the last payment, without credit that is still owed. Recording a payment of the
+full amount brings it back to KSh 0; a smaller payment leaves the rest to send. Sales history and reports are not changed.
+
+**Money sent to the boss:** a log that staff fill in themselves. Each time they send money to the boss they
 record the amount, how (cash handed over, M-Pesa or bank), the M-Pesa code, the date and an optional note. The page shows
-totals for today, this week (from Monday), this month and all time. It is not linked to sales and needs no confirmation.
+totals for today, this week (from Monday), this month and all time. It needs no confirmation.
 Owners see everyone's records with a total per staff member, get an SMS for each one (if they have a phone number), and
 see today's total on the Dashboard. Staff can delete a record on the day they made it; owners can delete any record.
 

@@ -2,8 +2,9 @@
 
 * Whenever a staff member sends money to the boss they record it here: the amount, how (cash handed over,
   M-Pesa or bank), the M-Pesa code / reference, the date and an optional note.
-* Nothing is worked out from sales and there is nothing to confirm - it is just a record, with running totals
-  for today, this week (from Monday) and this month.
+* The amount still to send (amount_due) is worked out for the whole shop: money received since the last time
+  everything was sent. Sending all of it brings it back to 0; sending part leaves the rest to send.
+* Running totals show what was sent today, this week (from Monday) and this month.
 * Staff see their own records; owners see everyone's, with a total per person. Owners get an SMS for each one.
 * Mistakes: staff can delete a record they made on the same day; owners can delete any record.
 """
@@ -46,7 +47,27 @@ def init_handover(db):
             "INSERT INTO money_sent (user_id, amount, send_method, reference, note, sent_on, created_at)"
             " SELECT user_id, amount_sent, send_method, reference, note, left(sent_at, 10), sent_at"
             " FROM cash_sessions WHERE status <> 'open' AND amount_sent > 0 ORDER BY sent_at, id")
+    # The amount to send counts from the last payment recorded before this feature existed (that payment settled
+    # everything before it); in a new shop it counts from the first sale. Set once.
+    db.execute("INSERT INTO settings (key, value) SELECT 'boss_due_since', COALESCE(MAX(created_at), '')"
+               " FROM money_sent ON CONFLICT (key) DO NOTHING")
     db.commit()
+
+
+def amount_due(db):
+    """Shop money not yet sent to the boss. Received: sales (without the part still owed on credit) and payments
+    from debtors. Worked out from the records each time, so removing a sale or a sent record corrects it.
+    Payments count from when they were recorded. Sending more than is due leaves 0, not a credit."""
+    since = db.execute("SELECT value FROM settings WHERE key = 'boss_due_since'").fetchone()[0]
+    due = 0
+    for r in db.execute(
+            "SELECT created_at, 0 AS sent, total - credit_amount AS amount FROM transactions WHERE created_at > ?"
+            " UNION ALL SELECT created_at, 0, amount FROM debt_receipts WHERE created_at > ?"
+            " UNION ALL SELECT created_at, 1, amount FROM money_sent WHERE created_at > ?"
+            " ORDER BY 1, 2", (since, since, since)).fetchall():
+        due = max(round(due - r["amount"], 2), 0) if r["sent"] else round(due + r["amount"], 2)
+    last_sent = db.execute("SELECT MAX(created_at) FROM money_sent").fetchone()[0]
+    return {"amount": due, "last_sent": last_sent}
 
 
 def _today(db):
@@ -86,6 +107,7 @@ def notify_sent(db, mid):
         return
     ref = f" ref {row['reference']}" if row["reference"] else ""
     text = f"{row['user_name']} recorded sending you {sms.ksh(row['amount'])} by {row['send_method']}{ref}."
+    text += f" Still to send: {sms.ksh(amount_due(db)['amount'])}."
     sms.send(db, "handover", [(u, text) for u in owners], ref_key=f"money_sent:{mid}")
 
 
@@ -107,7 +129,8 @@ def list_sent():
         d = dict(r)
         d["can_delete"] = _is_owner() or (d["user_id"] == me["id"] and d["created_at"][:10] == today.isoformat())
         entries.append(d)
-    out = dict(entries=entries, totals=_totals(db, uid, today), send_methods=SEND_METHODS, today=today.isoformat())
+    out = dict(entries=entries, totals=_totals(db, uid, today), send_methods=SEND_METHODS, today=today.isoformat(),
+               due=amount_due(db))
     if _is_owner():
         month = today.replace(day=1).isoformat()
         people = db.execute(

@@ -40,6 +40,14 @@ SCHEMA = [
         created_at TEXT NOT NULL DEFAULT local_now()
     )""",
     "CREATE INDEX IF NOT EXISTS idx_debt_entries_debt ON debt_entries (debt_id)",
+    # Money received from debtors, counted in the amount to send to the boss (handover.py). Kept apart from
+    # debt_entries because those are deleted together with a cleared debt.
+    """CREATE TABLE IF NOT EXISTS debt_receipts (
+        id SERIAL PRIMARY KEY,
+        debtor_name TEXT NOT NULL,
+        amount DOUBLE PRECISION NOT NULL,
+        created_at TEXT NOT NULL DEFAULT local_now()
+    )""",
 ]
 
 
@@ -170,7 +178,7 @@ def add_entry(did):
     db = get_db()
     try:
         # lock the row so two people updating at the same moment can't overwrite each other
-        row = db.execute("SELECT balance FROM debts WHERE id = ? FOR UPDATE", (did,)).fetchone()
+        row = db.execute("SELECT balance, kind, name FROM debts WHERE id = ? FOR UPDATE", (did,)).fetchone()
         if row is None:
             db.rollback()
             return jsonify(error="Record not found. It may have been deleted."), 404
@@ -195,6 +203,8 @@ def add_entry(did):
         db.execute("UPDATE debts SET balance = ?, updated_at = local_now() WHERE id = ?", (new_balance, did))
         db.execute("INSERT INTO debt_entries (debt_id, type, amount, balance_after, note, user_name)"
                    " VALUES (?, ?, ?, ?, ?, ?)", (did, etype, delta, new_balance, note, _user_name()))
+        if etype == "payment" and row["kind"] == "debtor":
+            db.execute("INSERT INTO debt_receipts (debtor_name, amount) VALUES (?, ?)", (row["name"], amount))
         db.commit()
     except Exception:
         db.rollback()

@@ -59,7 +59,8 @@ export default function ImportProducts({ onDone }) {
             reorder level and sold per are optional; a Brand column is added to the name). Sold per is <b>piece</b> or{' '}
             <b>metre</b>; metre products (wire, gas pipe) can have half metres like 150.5. Products that already exist (same name) get their
             price and stock quantity updated from the file; category, reorder level and sold per change only if the file
-            has them (a missing column or empty cell keeps the current value).
+            has them (a missing column or empty cell keeps the current value). The <b>Stock list (Excel)</b> download can
+            be edited and imported back.
           </p>
         </div>
         <div className="flex gap-2">

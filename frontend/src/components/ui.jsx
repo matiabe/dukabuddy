@@ -1,5 +1,23 @@
 import { useState } from 'react'
 import { Eye, EyeOff, Star } from 'lucide-react'
+import { ksh, when } from '../api.js'
+
+// Shop money not yet sent to the boss: goes back to 0 when all of it is sent
+export function BossDue({ due, isOwner, onClick }) {
+  return (
+    <button type="button" onClick={onClick} disabled={!onClick}
+      className="mb-6 flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 px-5 py-4 text-left text-white">
+      <span>
+        <span className="block text-sm text-slate-300">{isOwner ? 'Money staff still have to send you' : 'Money to send to the boss now'}</span>
+        <span className="block text-3xl font-bold">{ksh(due.amount)}</span>
+        <span className="block text-xs text-slate-400">
+          {due.last_sent ? `Last payment recorded ${when(due.last_sent)}` : 'No payment recorded yet'} · sales and debtor payments, without unpaid credit
+        </span>
+      </span>
+      {onClick && <span className="text-sm font-medium">{isOwner ? 'View' : 'Record payment'} →</span>}
+    </button>
+  )
+}
 
 export function Card({ className = '', children }) {
   return <div className={`rounded-2xl border border-slate-200 bg-white shadow-sm ${className}`}>{children}</div>

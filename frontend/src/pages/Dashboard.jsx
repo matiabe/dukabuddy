@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Banknote, Boxes, Package, Receipt, RefreshCw, TriangleAlert, Wallet } from 'lucide-react'
 import { api, itemText, ksh, qty, units, when } from '../api.js'
-import { Alert, Button, Card, PageHeader, StatusBadge, StockBadge, TierBadge } from '../components/ui.jsx'
+import { Alert, BossDue, Button, Card, PageHeader, StatusBadge, StockBadge, TierBadge } from '../components/ui.jsx'
 
 export default function Dashboard({ navigate }) {
   const [data, setData] = useState(null)
@@ -34,6 +34,7 @@ export default function Dashboard({ navigate }) {
 
       {data && (
         <>
+          <BossDue due={data.boss_due} isOwner onClick={() => navigate('handover')} />
           {data.money_sent_today?.count > 0 && (
             <button onClick={() => navigate('handover')} className="mb-4 flex w-full items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3 text-left text-sm text-emerald-900 hover:bg-emerald-100">
               <Banknote size={20} className="shrink-0" />

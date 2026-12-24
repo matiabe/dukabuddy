@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { RefreshCw, Send, Trash2 } from 'lucide-react'
 import { api, ksh } from '../api.js'
 import { useAuth } from '../auth.jsx'
-import { Alert, Button, Card, Field, PageHeader, inputClass } from '../components/ui.jsx'
+import { Alert, BossDue, Button, Card, Field, PageHeader, inputClass } from '../components/ui.jsx'
 
-// A simple log: staff record each time they send money to the boss, so everyone can keep track of it.
+// Shows how much the shop still has to send to the boss, and staff record each time they send money.
 export default function Handover() {
   const { isOwner } = useAuth()
   const [data, setData] = useState(null)
@@ -44,6 +44,7 @@ export default function Handover() {
 
       {data && (
         <div className="space-y-6">
+          <BossDue due={data.due} isOwner={isOwner} />
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[['Today', t.today, `${t.today_count} record(s)`], ['This week', t.week, 'from Monday'],
               ['This month', t.month, ''], ['All time', t.all_time, '']].map(([label, value, sub]) => (
@@ -56,7 +57,7 @@ export default function Handover() {
           </div>
 
           {!isOwner && (
-            <RecordForm methods={data.send_methods} today={data.today}
+            <RecordForm key={data.due.amount} due={data.due.amount} methods={data.send_methods} today={data.today}
               onSaved={(m) => { setError(''); setSuccess(`Recorded ${ksh(m.amount)} sent by ${m.send_method}.`); load() }}
               onError={(msg) => { setSuccess(''); setError(msg) }} />
           )}
@@ -143,15 +144,19 @@ export default function Handover() {
   )
 }
 
-function RecordForm({ methods, today, onSaved, onError }) {
-  const blank = { amount: '', send_method: 'M-Pesa', reference: '', sent_on: today, note: '' }
+function RecordForm({ due, methods, today, onSaved, onError }) {
+  const blank = { amount: due > 0 ? String(due) : '', send_method: 'M-Pesa', reference: '', sent_on: today, note: '' }
   const [form, setForm] = useState(blank)
   const [saving, setSaving] = useState(false)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
   const submit = async (e) => {
     e.preventDefault()
-    if (!confirm(`Record that you sent ${ksh(form.amount)} to the boss by ${form.send_method}?`)) return
+    const left = Math.round((due - Number(form.amount)) * 100) / 100
+    const after = left > 0 ? `${ksh(left)} will still be left to send.`
+      : left < 0 ? `This is ${ksh(-left)} more than the ${ksh(due)} to send. The amount to send goes to 0.`
+        : 'The amount to send goes back to 0.'
+    if (!confirm(`Record that you sent ${ksh(form.amount)} to the boss by ${form.send_method}?\n${after}`)) return
     setSaving(true)
     try {
       const m = await api.recordMoneySent(form)

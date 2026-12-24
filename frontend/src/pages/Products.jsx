@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Archive, Download, FileSpreadsheet, FileText, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react'
-import { api, ksh, per, perMetre, qty, when } from '../api.js'
+import { api, defaultUnit, ksh, per, perMetre, qty, units, when } from '../api.js'
 import { Alert, Button, Card, Field, PageHeader, StarRating, StockBadge, inputClass } from '../components/ui.jsx'
 import ImportProducts from '../components/ImportProducts.jsx'
 import { useAuth } from '../auth.jsx'
 
-const EMPTY = { name: '', category: '', selling_price: '', quantity: '', reorder_level: '', unit: 'piece' }
+const EMPTY = { name: '', category: '', selling_price: '', quantity: '', reorder_level: '', unit: '' } // unit '' = not chosen: worked out from the name
 
 export default function Products() {
   const { isOwner } = useAuth()
@@ -25,13 +25,15 @@ export default function Products() {
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
+  const formUnit = form.unit || defaultUnit(form.name)
+
   const submit = async (e) => {
     e.preventDefault()
     setError('')
     setSuccess('')
     setSaving(true)
     try {
-      const p = await api.addProduct(form)
+      const p = await api.addProduct({ ...form, unit: formUnit })
       setSuccess(`Added ${p.name}.`)
       setForm(EMPTY)
       setShowForm(false)
@@ -66,6 +68,27 @@ export default function Products() {
     try {
       await api.updatePrice(p.id, price)
       setSuccess(`${p.name}: price changed from ${ksh(p.selling_price)} to ${ksh(price)}.`)
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const editStock = async (p) => {
+    const input = window.prompt(
+      `How many ${perMetre(p) ? 'metres (half metres allowed, e.g. 2.5)' : 'units'} of "${p.name}" are in stock now?\n` +
+      'Use Restock instead for new stock you bought.',
+      p.quantity,
+    )
+    if (input === null || input.trim() === '') return
+    const n = Number(input.trim())
+    if (!Number.isFinite(n) || n < 0) return setError('Enter a valid quantity.')
+    if (n === Number(p.quantity)) return
+    setError('')
+    setSuccess('')
+    try {
+      await api.updateQuantity(p.id, n)
+      setSuccess(`${p.name}: stock changed from ${units(p.quantity, p)} to ${units(n, p)}.`)
       load()
     } catch (err) {
       setError(err.message)
@@ -212,16 +235,16 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
               <input className={inputClass} value={form.category} onChange={set('category')} placeholder="e.g. Phones" />
             </Field>
             <Field label="Sold per">
-              <select className={inputClass} value={form.unit} onChange={set('unit')}>
+              <select className={inputClass} value={formUnit} onChange={set('unit')}>
                 <option value="piece">Piece (counted)</option>
                 <option value="metre">Metre (wire, gas pipe…)</option>
               </select>
             </Field>
-            <Field label={form.unit === 'metre' ? 'Selling price per metre (KSh)' : 'Selling price (KSh)'}>
+            <Field label={formUnit === 'metre' ? 'Selling price per metre (KSh)' : 'Selling price (KSh)'}>
               <input type="number" min="0" step="0.01" className={inputClass} value={form.selling_price} onChange={set('selling_price')} required />
             </Field>
-            <Field label={form.unit === 'metre' ? 'Metres in stock' : 'Quantity in stock'}>
-              <input type="number" min="0" step={form.unit === 'metre' ? '0.5' : '1'} className={inputClass} value={form.quantity} onChange={set('quantity')} required />
+            <Field label={formUnit === 'metre' ? 'Metres in stock' : 'Quantity in stock'}>
+              <input type="number" min="0" step={formUnit === 'metre' ? '0.5' : '1'} className={inputClass} value={form.quantity} onChange={set('quantity')} required />
             </Field>
             <Field label="Reorder level">
               <input type="number" min="0" className={inputClass} value={form.reorder_level} onChange={set('reorder_level')} required />
@@ -286,6 +309,7 @@ It will no longer show for sales or restocking. Past sales and reports keep it.`
                     {isOwner && (
                       <>
                         <button onClick={() => editPrice(p)} className="mr-3 text-sm font-medium text-slate-600 hover:underline">Edit price</button>
+                        <button onClick={() => editStock(p)} className="mr-3 text-sm font-medium text-slate-600 hover:underline">Edit stock</button>
                         <button onClick={() => toggleUnit(p)} className="mr-3 text-sm font-medium text-slate-600 hover:underline"
                           title={perMetre(p) ? 'Sell this product per piece instead' : 'Sell this product per metre (price is per metre, stock in metres)'}>
                           {perMetre(p) ? 'Sell per piece' : 'Sell per metre'}

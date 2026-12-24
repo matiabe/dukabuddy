@@ -41,6 +41,8 @@ export const api = {
   updateUnit: (id, unit) => request(`/products/${id}/unit`, { method: 'PUT', body: { unit } }),
   updatePrice: (id, selling_price) =>
     request(`/products/${id}/price`, { method: 'PUT', body: { selling_price } }),
+  updateQuantity: (id, quantity) =>
+    request(`/products/${id}/quantity`, { method: 'PUT', body: { quantity } }),
   removeProduct: (id) => request(`/products/${id}`, { method: 'DELETE' }),
   removedProducts: () => request('/products/removed'),
   restoreProduct: (id) => request(`/products/${id}/restore`, { method: 'POST' }),
@@ -121,6 +123,10 @@ export const ksh = (n) =>
   `KSh ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
 
 // Products sold by length (wire, gas pipe): unit 'metre'. Everything else is counted in pieces.
+// New products named like these start as "sold per metre" (same rule as backend/units.py default_unit)
+export const defaultUnit = (name) =>
+  /\bwires?\b|\bgas\s+(pipe|hose)s?\b|\bper\s+met(re|er)\b/i.test(name)
+  && !/\b(cutters?|strippers?|brush(es)?|mesh|clips?|clamps?|connectors?|regulators?)\b/i.test(name) ? 'metre' : 'piece'
 export const perMetre = (p) => p?.unit === 'metre'
 // "12 m" for metre products, plain "12" otherwise
 export const qty = (n, p) => (perMetre(p) ? `${n} m` : `${n}`)

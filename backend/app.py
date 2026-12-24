@@ -413,7 +413,7 @@ def add_product():
         # Buying price left blank or 0: work it out from the selling price (25% markup)
         buying = float(data.get("buying_price") or 0) or product_import.cost_from_selling(selling)
         reorder = int(data["reorder_level"])
-        unit = str(data.get("unit") or "piece")
+        unit = str(data.get("unit") or units.default_unit(name))
         if unit not in UNITS:
             return jsonify(error="Sold per must be piece or metre."), 400
         qty = parse_qty(data["quantity"], unit)
@@ -452,6 +452,26 @@ def update_product_price(pid):
     db = get_db()
     if db.execute("UPDATE products SET selling_price = ? WHERE id = ? AND active", (selling, pid)).rowcount == 0:
         return jsonify(error="Product not found."), 404
+    db.commit()
+    return jsonify(fetch_product(db, pid))
+
+
+@app.put("/api/products/<int:pid>/quantity")
+def update_product_quantity(pid):
+    """Owner only: set how many are in stock after a stock count (breakage, theft, miscounted stock).
+    Use Restock for new stock bought, so its cost is recorded."""
+    data = request.get_json(silent=True) or {}
+    db = get_db()
+    product = db.execute("SELECT unit FROM products WHERE id = ? AND active", (pid,)).fetchone()
+    if product is None:
+        return jsonify(error="Product not found. It may have been removed."), 404
+    try:
+        qty = parse_qty(data.get("quantity"), product["unit"])
+    except QuantityError as e:
+        return jsonify(error=str(e)), 400
+    if qty < 0:
+        return jsonify(error="Stock cannot be negative."), 400
+    db.execute("UPDATE products SET quantity = ? WHERE id = ?", (qty, pid))
     db.commit()
     return jsonify(fetch_product(db, pid))
 
@@ -1259,6 +1279,7 @@ def dashboard():
                             " WHERE sent_on = left(local_now(), 10)").fetchone()
     return jsonify(
         money_sent_today=dict(sent_today),
+        boss_due=handover.amount_due(db),
         total_customers=len(customers),
         at_risk_customers=sum(1 for c in customers if c["status"] == "At risk"),
         points_outstanding=sum(c["points"] for c in customers),
@@ -1322,6 +1343,7 @@ def overview():
         " COALESCE(SUM(CASE WHEN quantity <= reorder_level THEN 1 ELSE 0 END), 0) AS low FROM products WHERE active").fetchone()
     return jsonify(
         period={"from": start, "to": end, "today": today},
+        boss_due=handover.amount_due(db),
         sales={**dict(k), "by_payment": [dict(r) for r in by_payment], "by_staff": [dict(r) for r in by_staff]},
         sold_items=[dict(r) for r in sold],
         stock={**dict(st), "items": [dict(r) for r in stock]},

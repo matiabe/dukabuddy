@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Boxes, PackageX, RefreshCw, Search, ShoppingBag, Wallet } from 'lucide-react'
 import { api, isoDate, ksh, per, qty } from '../api.js'
 import { useAuth } from '../auth.jsx'
-import { Alert, Button, Card, Field, PageHeader, inputClass } from '../components/ui.jsx'
+import { Alert, BossDue, Button, Card, Field, PageHeader, inputClass } from '../components/ui.jsx'
 
 const monthStart = () => `${isoDate(0).slice(0, 8)}01`
 const PRESETS = [
@@ -88,6 +88,7 @@ export default function Overview({ navigate }) {
 
       {data && (
         <>
+          <BossDue due={data.boss_due} isOwner={isOwner} onClick={() => navigate('handover')} />
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {cards.map(({ label, value, sub, icon: Icon, color }) => (
               <Card key={label} className="p-5">
